@@ -1,0 +1,312 @@
+import Foundation
+
+// All fields are optional where Lichess may omit them, so decoding stays resilient.
+
+struct LightUser: Codable, Hashable, Identifiable {
+    let id: String?
+    let name: String?
+    let title: String?
+    let online: Bool?
+    let patron: Bool?
+
+    var displayName: String { name ?? id ?? "?" }
+}
+
+struct AutocompleteResult: Decodable { let result: [LightUser] }
+
+struct Perf: Codable, Hashable {
+    let games: Int?
+    let rating: Int?
+    let rd: Int?
+    let prog: Int?
+    let prov: Bool?
+    // puzzle storm / racer / streak
+    let runs: Int?
+    let score: Int?
+}
+
+struct UserProfile: Codable, Hashable {
+    let bio: String?
+    let flag: String?
+    let location: String?
+    let realName: String?
+    let fideRating: Int?
+    let links: String?
+}
+
+struct UserCount: Codable, Hashable {
+    let all: Int?
+    let rated: Int?
+    let win: Int?
+    let loss: Int?
+    let draw: Int?
+    let playing: Int?
+}
+
+struct PlayTime: Codable, Hashable {
+    let total: Int?
+    let tv: Int?
+}
+
+struct User: Codable, Identifiable, Hashable {
+    let id: String
+    let username: String
+    let title: String?
+    let perfs: [String: Perf]?
+    let createdAt: Double?
+    let seenAt: Double?
+    let profile: UserProfile?
+    let count: UserCount?
+    let playTime: PlayTime?
+    let online: Bool?
+    let patron: Bool?
+    let disabled: Bool?
+    let tosViolation: Bool?
+    let playing: String?
+}
+
+struct LeaderPerf: Decodable, Hashable { let rating: Int?; let progress: Int? }
+
+struct LeaderUser: Decodable, Identifiable, Hashable {
+    let id: String
+    let username: String
+    let title: String?
+    let online: Bool?
+    let perfs: [String: LeaderPerf]?
+}
+
+struct GameExport: Decodable, Identifiable, Hashable {
+    struct Player: Decodable, Hashable {
+        let user: LightUser?
+        let rating: Int?
+        let ratingDiff: Int?
+        let aiLevel: Int?
+
+        var displayName: String {
+            if let aiLevel { return "Stockfish level \(aiLevel)" }
+            return user?.displayName ?? "Anonymous"
+        }
+    }
+    struct Players: Decodable, Hashable { let white: Player; let black: Player }
+    struct Opening: Decodable, Hashable { let eco: String?; let name: String? }
+    struct Clock: Decodable, Hashable { let initial: Int?; let increment: Int? }
+
+    let id: String
+    let rated: Bool?
+    let variant: String?
+    let speed: String?
+    let perf: String?
+    let createdAt: Double?
+    let status: String?
+    let players: Players
+    let winner: String?
+    let moves: String?
+    let opening: Opening?
+    let initialFen: String?
+    let clock: Clock?
+}
+
+// MARK: Puzzles
+
+struct PuzzleResponse: Decodable, Hashable {
+    struct Game: Decodable, Hashable {
+        struct Player: Decodable, Hashable {
+            let name: String?
+            let color: String?
+            let rating: Int?
+            let title: String?
+        }
+        struct PerfRef: Decodable, Hashable { let key: String?; let name: String? }
+        let id: String
+        let pgn: String
+        let players: [Player]?
+        let perf: PerfRef?
+        let clock: String?
+        let rated: Bool?
+    }
+    struct Puzzle: Decodable, Hashable {
+        let id: String
+        let rating: Int
+        let plays: Int?
+        let solution: [String]
+        let themes: [String]
+        let initialPly: Int?
+    }
+    let game: Game
+    let puzzle: Puzzle
+}
+
+// MARK: TV
+
+struct TVEvent: Decodable {
+    struct Player: Decodable, Hashable {
+        let color: String
+        let user: LightUser?
+        let rating: Int?
+        let seconds: Int?
+        let ai: Int?
+
+        var displayName: String {
+            if let ai { return "Stockfish level \(ai)" }
+            return user?.displayName ?? "Anonymous"
+        }
+    }
+    struct Payload: Decodable {
+        let id: String?
+        let orientation: String?
+        let players: [Player]?
+        let fen: String?
+        let lm: String?
+        let wc: Int?
+        let bc: Int?
+    }
+    let t: String
+    let d: Payload
+}
+
+// MARK: Board API
+
+struct BoardPlayer: Decodable, Hashable {
+    let id: String?
+    let name: String?
+    let title: String?
+    let rating: Int?
+    let provisional: Bool?
+    let aiLevel: Int?
+
+    var displayName: String {
+        if let aiLevel { return "Stockfish level \(aiLevel)" }
+        return name ?? id ?? "Anonymous"
+    }
+}
+
+struct BoardClock: Decodable, Hashable { let initial: Int?; let increment: Int? }
+
+/// Flattened shape covering `gameFull`, `gameState`, `chatLine` and `opponentGone` events.
+struct BoardEvent: Decodable {
+    let type: String
+    // gameFull
+    let id: String?
+    let rated: Bool?
+    let speed: String?
+    let white: BoardPlayer?
+    let black: BoardPlayer?
+    let initialFen: String?
+    let clock: BoardClock?
+    let state: BoardState?
+    // gameState
+    let moves: String?
+    let wtime: Int?
+    let btime: Int?
+    let status: String?
+    let winner: String?
+    let wdraw: Bool?
+    let bdraw: Bool?
+    let wtakeback: Bool?
+    let btakeback: Bool?
+    // chatLine
+    let username: String?
+    let text: String?
+    let room: String?
+    // opponentGone
+    let gone: Bool?
+    let claimWinInSeconds: Int?
+
+    var asState: BoardState? {
+        guard let moves else { return nil }
+        return BoardState(moves: moves, wtime: wtime, btime: btime, status: status, winner: winner,
+                          wdraw: wdraw, bdraw: bdraw, wtakeback: wtakeback, btakeback: btakeback)
+    }
+}
+
+struct BoardState: Decodable {
+    let moves: String
+    let wtime: Int?
+    let btime: Int?
+    let status: String?
+    let winner: String?
+    let wdraw: Bool?
+    let bdraw: Bool?
+    let wtakeback: Bool?
+    let btakeback: Bool?
+}
+
+struct StreamEvent: Decodable {
+    struct Game: Decodable { let gameId: String?; let id: String? }
+    let type: String
+    let game: Game?
+}
+
+struct NowPlaying: Decodable, Identifiable, Hashable {
+    struct Opponent: Decodable, Hashable { let id: String?; let username: String?; let rating: Int?; let ai: Int? }
+    let gameId: String
+    let color: String?
+    let fen: String?
+    let lastMove: String?
+    let opponent: Opponent?
+    let isMyTurn: Bool?
+    let secondsLeft: Int?
+    let speed: String?
+    var id: String { gameId }
+}
+
+struct NowPlayingResponse: Decodable { let nowPlaying: [NowPlaying] }
+
+struct CreatedGame: Decodable { let id: String }
+
+// MARK: Cloud eval
+
+struct CloudEval: Decodable, Hashable {
+    struct PV: Decodable, Hashable {
+        let moves: String
+        let cp: Int?
+        let mate: Int?
+    }
+    let fen: String?
+    let knodes: Int?
+    let depth: Int?
+    let pvs: [PV]
+}
+
+struct TokenResponse: Decodable { let access_token: String }
+
+// MARK: Display helpers
+
+enum PerfInfo {
+    static let order = ["ultraBullet", "bullet", "blitz", "rapid", "classical", "correspondence", "chess960", "puzzle"]
+
+    static func name(_ key: String) -> String {
+        switch key {
+        case "ultraBullet": return "UltraBullet"
+        case "bullet": return "Bullet"
+        case "blitz": return "Blitz"
+        case "rapid": return "Rapid"
+        case "classical": return "Classical"
+        case "correspondence": return "Correspondence"
+        case "chess960": return "Chess960"
+        case "puzzle": return "Puzzles"
+        case "kingOfTheHill": return "King of the Hill"
+        case "threeCheck": return "Three-check"
+        case "racingKings": return "Racing Kings"
+        default: return key.prefix(1).uppercased() + key.dropFirst()
+        }
+    }
+
+    static func icon(_ key: String) -> String {
+        switch key {
+        case "ultraBullet": return "bolt.horizontal.fill"
+        case "bullet": return "bolt.fill"
+        case "blitz": return "flame.fill"
+        case "rapid": return "hare.fill"
+        case "classical": return "tortoise.fill"
+        case "correspondence": return "envelope.fill"
+        case "chess960": return "die.face.5.fill"
+        case "puzzle": return "puzzlepiece.fill"
+        default: return "checkerboard.rectangle"
+        }
+    }
+}
+
+extension Double {
+    var lichessDate: Date { Date(timeIntervalSince1970: self / 1000) }
+}
