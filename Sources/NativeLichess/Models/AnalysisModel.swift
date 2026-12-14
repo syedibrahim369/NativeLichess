@@ -14,10 +14,16 @@ final class AnalysisModel {
     var evalFEN: String?
     var evalStatus: String?
 
+    var review: GameReview?
+    var reviewError: String?
+    var isReviewing = false
+    @ObservationIgnored private var reviewTask: Task<Void, Never>?
+
     var position: Position { line.positions[ply] }
     var lastMove: Move? { ply > 0 ? line.moves[ply - 1] : nil }
 
     func load(_ line: GameLine, orientation: PieceColor, title: String?, atEnd: Bool) {
+        cancelReview()
         self.line = line
         self.orientation = orientation
         self.title = title
@@ -37,6 +43,7 @@ final class AnalysisModel {
             }
             line.truncate(to: ply)
         }
+        cancelReview()
         line.play(move)
         ply = line.count
     }
@@ -44,6 +51,57 @@ final class AnalysisModel {
     func go(to newPly: Int) { ply = min(max(0, newPly), line.count) }
     func back() { go(to: ply - 1) }
     func forward() { go(to: ply + 1) }
+
+    // MARK: Game review
+
+    func cancelReview() {
+        reviewTask?.cancel()
+        reviewTask = nil
+        review = nil
+        reviewError = nil
+        isReviewing = false
+    }
+
+    /// Runs Stockfish over every position of the line and classifies each move.
+    func startReview(movetimeMs: Int = 250) {
+        cancelReview()
+        let line = self.line
+        guard line.count > 0 else { return }
+        review = GameReview(plies: line.count)
+        isReviewing = true
+        reviewTask = Task {
+            do {
+                let engine = try StockfishEngine()
+                try await engine.newGame()
+                for ply in 0...line.count {
+                    try Task.checkCancellation()
+                    let pos = line.positions[ply]
+                    var score = EngineScore(cp: 0)
+                    var best: String?
+                    switch pos.outcome {
+                    case .checkmate(let winner)?:
+                        score = EngineScore(mate: winner == .white ? 1 : -1)
+                    case .some:
+                        score = EngineScore(cp: 0)
+                    case nil:
+                        let a = try await engine.analyse(fen: pos.fen, movetimeMs: movetimeMs)
+                        score = a.score
+                        best = a.bestMove
+                    }
+                    try Task.checkCancellation()
+                    guard self.line == line, self.review != nil else { return }
+                    self.review?.evals[ply] = score
+                    self.review?.bestMoves[ply] = best
+                    self.review?.analysedPlies = ply + 1
+                    if ply > 0 { self.review?.judge(move: ply - 1, line: line) }
+                }
+            } catch {
+                if Task.isCancelled || error is CancellationError { return }
+                self.reviewError = error.localizedDescription
+            }
+            if !Task.isCancelled { self.isReviewing = false }
+        }
+    }
 
     /// Loads either a FEN or PGN/SAN movetext.
     func importText(_ text: String) -> Bool {

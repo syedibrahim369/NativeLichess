@@ -15,14 +15,35 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/NativeLichess" "$APP/Contents/MacOS/NativeLichess"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 if [ -f Resources/AppIcon.icns ]; then cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"; fi
+cp LICENSE "$APP/Contents/Resources/LICENSE.txt"
+# Bundle Stockfish (GPLv3) for game review. Set STOCKFISH=/path/to/stockfish to use another build.
+STOCKFISH="${STOCKFISH:-$(command -v stockfish || true)}"
+if [ -n "$STOCKFISH" ] && [ -x "$STOCKFISH" ]; then
+  REAL="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$STOCKFISH")"
+  cp "$REAL" "$APP/Contents/MacOS/stockfish"
+  chmod 755 "$APP/Contents/MacOS/stockfish"
+  if otool -L "$APP/Contents/MacOS/stockfish" | tail -n +2 | grep -v -E '/usr/lib/|/System/' | grep -q .; then
+    echo "warning: $REAL links non-system libraries; the bundled engine may not run on other Macs"
+  fi
+else
+  echo "note: Stockfish not found (brew install stockfish); game review will be unavailable"
+fi
 # Sign with the local identity from setup-signing.sh if present (keeps Keychain access
 # across rebuilds); otherwise fall back to an ad-hoc signature.
 SIGN_ID="NativeLichess Local Signing"
 xattr -cr "$APP"  # codesign rejects Finder info / resource-fork attributes
 if security find-identity -p codesigning 2>/dev/null | grep -q "\"$SIGN_ID\""; then
-  codesign --force --sign "$SIGN_ID" "$APP" >/dev/null
+  SIGN="$SIGN_ID"
 else
-  codesign --force --sign - "$APP" >/dev/null
+  SIGN="-"
+fi
+# Sign nested executables first, then the app itself.
+if [ -f "$APP/Contents/MacOS/stockfish" ]; then
+  codesign --force --sign "$SIGN" -i org.stockfishchess.stockfish "$APP/Contents/MacOS/stockfish" >/dev/null
+fi
+xattr -cr "$APP"  # iCloud-synced folders can re-add Finder info while we sign
+codesign --force --sign "$SIGN" "$APP" >/dev/null
+if [ "$SIGN" = "-" ]; then
   echo "note: ad-hoc signed; run scripts/setup-signing.sh to stop Keychain prompts after rebuilds"
 fi
 echo "Built $APP"

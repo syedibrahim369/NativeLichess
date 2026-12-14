@@ -63,7 +63,7 @@ struct ContentView: View {
         NavigationSplitView {
             List(SidebarItem.allCases, selection: $app.selection) { item in
                 Label(item.title, systemImage: item.icon)
-                    .badge(item == .play && app.activeGameId != nil ? Text("Live") : nil)
+                    .badge(badge(for: item))
             }
             .navigationSplitViewColumnWidth(min: 190, ideal: 210)
             .safeAreaInset(edge: .bottom) { AccountBadge().padding(10) }
@@ -71,11 +71,24 @@ struct ContentView: View {
             switch app.selection ?? .puzzles {
             case .play: PlayView()
             case .puzzles: PuzzleView()
+            case .race: PuzzleRaceView()
             case .tv: TVView()
             case .analysis: AnalysisView()
             case .players: PlayersView()
             }
         }
+        // One event stream per signed-in account: game starts and challenges.
+        .task(id: account.account?.id) {
+            app.clearAccountState()
+            guard let id = account.account?.id else { return }
+            await app.runEvents(myId: id)
+        }
+    }
+
+    private func badge(for item: SidebarItem) -> Text? {
+        guard item == .play else { return nil }
+        if !app.incomingChallenges.isEmpty { return Text("\(app.incomingChallenges.count)") }
+        return app.activeGameId != nil ? Text("Live") : nil
     }
 }
 
@@ -127,6 +140,12 @@ struct SettingsView: View {
     @AppStorage(Prefs.boardTheme) private var themeName = BoardTheme.brown.rawValue
     @AppStorage(Prefs.coordinates) private var showCoordinates = true
     @AppStorage(Prefs.sound) private var soundEnabled = true
+    @AppStorage(Prefs.showLegalMoves) private var showLegalMoves = true
+    @AppStorage(Prefs.animateMoves) private var animateMoves = true
+    @AppStorage(Prefs.autoQueen) private var autoQueen = false
+    @AppStorage(Prefs.confirmMoves) private var confirmMoves = false
+    @AppStorage(Prefs.premoves) private var premoves = true
+    @AppStorage(Prefs.notifications) private var notifications = true
     @State private var tokenText = ""
 
     var body: some View {
@@ -153,6 +172,26 @@ struct SettingsView: View {
             }
             .formStyle(.grouped)
             .tabItem { Label("Board", systemImage: "checkerboard.rectangle") }
+
+            Form {
+                Section {
+                    Toggle("Show legal moves", isOn: $showLegalMoves)
+                    Toggle("Animate piece movement", isOn: $animateMoves)
+                    Toggle("Always promote to queen", isOn: $autoQueen)
+                } header: {
+                    Text("Moving pieces")
+                } footer: {
+                    Text("Right-click and drag on the board to draw arrows, or right-click a square to circle it. Hold Shift for red, Option for blue, or both for yellow.")
+                        .foregroundStyle(.secondary)
+                }
+                Section("Live games") {
+                    Toggle("Allow premoves", isOn: $premoves)
+                    Toggle("Confirm moves before sending", isOn: $confirmMoves)
+                    Toggle("Notify me about challenges", isOn: $notifications)
+                }
+            }
+            .formStyle(.grouped)
+            .tabItem { Label("Gameplay", systemImage: "gamecontroller") }
 
             Form {
                 if let me = account.account {
@@ -183,7 +222,34 @@ struct SettingsView: View {
             }
             .formStyle(.grouped)
             .tabItem { Label("Account", systemImage: "person.crop.circle") }
+
+            AboutPane()
+                .tabItem { Label("About", systemImage: "info.circle") }
         }
-        .frame(width: 480, height: 460)
+        .frame(width: 500, height: 480)
+    }
+}
+
+struct AboutPane: View {
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev")
+                Link("Source code on GitHub", destination: URL(string: "https://github.com/syedibrahim369/NativeLichess")!)
+            } footer: {
+                Text("NativeLichess is free software under the GNU General Public License v3. It is not affiliated with lichess.org.")
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                LabeledContent("Engine", value: StockfishEngine.isAvailable ? "Stockfish (bundled)" : "Not found")
+                Link("Stockfish source code", destination: URL(string: "https://github.com/official-stockfish/Stockfish")!)
+            } header: {
+                Text("Game review engine")
+            } footer: {
+                Text("Game review uses Stockfish, which is free software licensed under the GNU GPL v3. It runs on your Mac and is never used during your live games.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
     }
 }

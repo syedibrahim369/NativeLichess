@@ -33,6 +33,10 @@ final class GameModel {
     var chat: [ChatLine] = []
     var error: String?
     var connected = false
+    /// A move queued while it's the opponent's turn; played as soon as it becomes legal.
+    var premove: Move?
+    /// A move waiting for the user's confirmation (when "confirm moves" is on).
+    var pendingMove: Move?
 
     @ObservationIgnored private var serverMoves: [String] = []
 
@@ -136,6 +140,30 @@ final class GameModel {
         takebackOffer = s.wtakeback == true ? .white : (s.btakeback == true ? .black : nil)
         if !wasOver && isOver && !silent { Sounds.gameEnd() }
         if viewPly != nil && viewPly! >= line.count { viewPly = nil }
+        if isOver { premove = nil; pendingMove = nil }
+        playPremoveIfPossible()
+    }
+
+    private func playPremoveIfPossible() {
+        guard let pm = premove, isMyTurn else { return }
+        premove = nil
+        if let legal = livePosition.move(uci: pm.uci) { play(legal) }
+    }
+
+    /// Entry point for moves made on the board: queues for confirmation if the user wants that.
+    func userMove(_ move: Move) {
+        guard isMyTurn else { return }
+        if Prefs.bool(Prefs.confirmMoves, default: false) {
+            pendingMove = move
+        } else {
+            play(move)
+        }
+    }
+
+    func confirmPendingMove() {
+        guard let m = pendingMove else { return }
+        pendingMove = nil
+        play(m)
     }
 
     func play(_ move: Move) {
@@ -190,6 +218,28 @@ final class GameModel {
 @MainActor
 @Observable
 final class LobbyModel {
+    enum Tab: String, CaseIterable, Identifiable {
+        case computer = "Computer", pairing = "Quick Pairing", friends = "Friends", bots = "Bots"
+        var id: String { rawValue }
+    }
+
+    struct ChallengeSettings {
+        var timeControl = "10+0"
+        var color = "random"
+        var rated = false
+
+        static let options = ["1+0", "3+0", "3+2", "5+0", "5+3", "10+0", "10+5", "15+10", "30+0", "1 day", "3 days", "Unlimited"]
+
+        var clockLimit: Int? { clock?.0 }
+        var increment: Int? { clock?.1 }
+        var days: Int? { timeControl.hasSuffix("day") || timeControl.hasSuffix("days") ? Int(timeControl.prefix(1)) : nil }
+        private var clock: (Int, Int)? {
+            let p = timeControl.split(separator: "+").compactMap { Int($0) }
+            return p.count == 2 ? (p[0] * 60, p[1]) : nil
+        }
+    }
+
+    var tab: Tab = .computer
     var ongoing: [NowPlaying] = []
     var isSeeking = false
     var seekLabel: String?
@@ -199,6 +249,9 @@ final class LobbyModel {
     var aiLevel = 3
     var aiColor = "random"
     var aiClock = "10+0"
+
+    var friendName = ""
+    var challengeSettings = ChallengeSettings()
 
     static let aiClocks = ["3+2", "5+3", "10+0", "10+5", "15+10", "30+0", "Unlimited"]
     static let seekPresets: [SeekPreset] = [
@@ -230,66 +283,28 @@ final class LobbyModel {
         }
     }
 
-    /// Creates a public seek and waits for the matching `gameStart` event.
-    func seek(minutes: Int, increment: Int, rated: Bool, onGame: @escaping @MainActor (String) -> Void) {
+    /// Creates a lobby seek. Lichess keeps it alive while the request stays open; the account
+    /// event stream (AppModel) opens the game when someone accepts and then cancels this.
+    func seek(minutes: Int, increment: Int, rated: Bool) {
         cancelSeek()
         error = nil
         isSeeking = true
         seekLabel = "\(minutes)+\(increment)"
         seekTask = Task {
-            enum Outcome { case game(String), failed(String), ended }
-            let api = LichessAPI.shared
-            let outcome: Outcome = await withTaskGroup(of: Outcome.self) { group in
-                group.addTask {
-                    do {
-                        for try await raw in api.stream("/api/stream/event") {
-                            if let ev = try? JSONDecoder().decode(StreamEvent.self, from: Data(raw.utf8)),
-                               ev.type == "gameStart", let id = ev.game?.gameId ?? ev.game?.id {
-                                return .game(id)
-                            }
-                        }
-                        return .ended
-                    } catch {
-                        return LichessAPI.isCancellation(error) ? .ended : .failed(error.localizedDescription)
-                    }
-                }
-                group.addTask {
-                    do {
-                        // Lichess keeps the seek alive only while this request stays open.
-                        for try await _ in api.stream("/api/board/seek", method: "POST", form: [
-                            "rated": rated ? "true" : "false",
-                            "time": "\(minutes)",
-                            "increment": "\(increment)",
-                            "variant": "standard",
-                            "color": "random",
-                        ]) {}
-                        try await Task.sleep(for: .seconds(15))
-                        return .ended
-                    } catch {
-                        return LichessAPI.isCancellation(error) ? .ended : .failed(error.localizedDescription)
-                    }
-                }
-                var result: Outcome = .ended
-                for await r in group {
-                    switch r {
-                    case .game, .failed:
-                        result = r
-                        group.cancelAll()
-                    case .ended:
-                        continue
-                    }
-                    break
-                }
-                return result
+            do {
+                for try await _ in LichessAPI.shared.stream("/api/board/seek", method: "POST", form: [
+                    "rated": rated ? "true" : "false",
+                    "time": "\(minutes)",
+                    "increment": "\(increment)",
+                    "variant": "standard",
+                    "color": "random",
+                ]) {}
+            } catch {
+                if !LichessAPI.isCancellation(error) { self.error = error.localizedDescription }
             }
-            await MainActor.run {
+            if !Task.isCancelled {
                 self.isSeeking = false
                 self.seekLabel = nil
-                switch outcome {
-                case .game(let id): onGame(id)
-                case .failed(let msg): self.error = msg
-                case .ended: break
-                }
             }
         }
     }
@@ -304,11 +319,39 @@ final class LobbyModel {
 
 @MainActor
 @Observable
+final class BotsModel {
+    var bots: [User] = []
+
+    /// Best established rating among the fast time controls, or 0 if the bot hasn't played them.
+    static func strength(_ u: User) -> Int {
+        ["bullet", "blitz", "rapid"].compactMap { key in
+            (u.perfs?[key]?.games ?? 0) > 0 ? u.perfs?[key]?.rating : nil
+        }.max() ?? 0
+    }
+    var isLoading = false
+    var error: String?
+
+    func load() async {
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            bots = try await LichessAPI.shared.onlineBots(count: 60)
+                .sorted { Self.strength($0) > Self.strength($1) }
+            error = nil
+        } catch {
+            if !LichessAPI.isCancellation(error) { self.error = error.localizedDescription }
+        }
+    }
+}
+
+@MainActor
+@Observable
 final class PlayersModel {
     var query = ""
     var suggestions: [LightUser] = []
     var user: User?
     var games: [GameExport] = []
+    var ratingHistory: [RatingHistory] = []
     var leaderboards: [String: [LeaderUser]] = [:]
     var isLoading = false
     var error: String?
@@ -327,7 +370,10 @@ final class PlayersModel {
             let u = try await LichessAPI.shared.user(username)
             user = u
             games = []
+            ratingHistory = []
+            async let history = try? LichessAPI.shared.ratingHistory(u.username)
             games = try await LichessAPI.shared.games(of: u.username, max: 20)
+            ratingHistory = await history ?? []
         } catch {
             if !LichessAPI.isCancellation(error) { self.error = error.localizedDescription }
         }

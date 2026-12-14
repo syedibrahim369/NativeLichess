@@ -1,4 +1,5 @@
 import AppKit
+import Charts
 import ChessCore
 import SwiftUI
 
@@ -18,7 +19,16 @@ struct PlayersView: View {
                 }
                 if let user = model.user {
                     ProfileHeader(user: user)
+                    if account.isLoggedIn, account.account?.id != user.id, user.disabled != true {
+                        Button { app.challengePlayer(user.username) } label: {
+                            Label("Challenge \(user.username)", systemImage: "bolt.horizontal.circle")
+                        }
+                        .controlSize(.large)
+                    }
                     RatingsGrid(perfs: user.perfs ?? [:])
+                    if !model.ratingHistory.isEmpty {
+                        RatingHistoryChart(history: model.ratingHistory)
+                    }
                     if let c = user.count { statsRow(c, user) }
                     gamesList(user)
                 } else {
@@ -91,6 +101,8 @@ struct PlayersView: View {
 
     private func statsRow(_ c: UserCount, _ u: User) -> some View {
         HStack(spacing: 24) {
+            ResultsDonut(win: c.win ?? 0, draw: c.draw ?? 0, loss: c.loss ?? 0)
+                .frame(width: 84, height: 84)
             stat("Games", c.all)
             stat("Wins", c.win, .green)
             stat("Losses", c.loss, .red)
@@ -310,5 +322,125 @@ struct GameRow: View {
         if let title = p.user?.title { t = Text(title + " ").foregroundColor(.orange).bold() + t }
         if let r = p.rating { t = t + Text(" (\(r))").foregroundColor(.secondary) }
         return t
+    }
+}
+
+/// Rating over time for each time control, like the Lichess profile graph.
+struct RatingHistoryChart: View {
+    let history: [RatingHistory]
+    @State private var selected: String?
+    @State private var range: Range = .year
+
+    enum Range: String, CaseIterable, Identifiable {
+        case month = "1M", quarter = "3M", year = "1Y", all = "All"
+        var id: String { rawValue }
+        var start: Date? {
+            let cal = Calendar.current
+            switch self {
+            case .month: return cal.date(byAdding: .month, value: -1, to: .now)
+            case .quarter: return cal.date(byAdding: .month, value: -3, to: .now)
+            case .year: return cal.date(byAdding: .year, value: -1, to: .now)
+            case .all: return nil
+            }
+        }
+    }
+
+    private struct Point: Identifiable {
+        let date: Date
+        let rating: Int
+        var id: Date { date }
+    }
+
+    private var available: [RatingHistory] {
+        history.filter { $0.points.count >= 2 }
+            .sorted { $0.points.count > $1.points.count }
+    }
+
+    private var current: RatingHistory? {
+        available.first { $0.name == selected } ?? available.first
+    }
+
+    var body: some View {
+        if let series = current {
+            let all = series.entries.map { Point(date: $0.date, rating: $0.rating) }
+            let points = range.start.map { start in
+                let recent = all.filter { $0.date >= start }
+                // Keep the last point before the range so the line starts at the left edge.
+                if let before = all.last(where: { $0.date < start }) { return [Point(date: start, rating: before.rating)] + recent }
+                return recent
+            } ?? all
+            let lo = (points.map(\.rating).min() ?? 1500) - 30
+            let hi = (points.map(\.rating).max() ?? 1500) + 30
+            GroupBox {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Picker("Time control", selection: Binding(get: { series.name }, set: { selected = $0 })) {
+                            ForEach(available) { Text($0.name.prefix(1).uppercased() + $0.name.dropFirst()).tag($0.name) }
+                        }
+                        .labelsHidden()
+                        .frame(width: 160)
+                        Spacer()
+                        Picker("Range", selection: $range) {
+                            ForEach(Range.allCases) { Text($0.rawValue).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(width: 200)
+                    }
+                    if points.isEmpty {
+                        Text("No rated games in this period.").foregroundStyle(.secondary).frame(height: 180)
+                    } else {
+                        Chart(points) { p in
+                            AreaMark(x: .value("Date", p.date), yStart: .value("Base", lo), yEnd: .value("Rating", p.rating))
+                                .foregroundStyle(.linearGradient(colors: [Color.accentColor.opacity(0.3), Color.accentColor.opacity(0.02)],
+                                                                 startPoint: .top, endPoint: .bottom))
+                            LineMark(x: .value("Date", p.date), y: .value("Rating", p.rating))
+                                .foregroundStyle(Color.accentColor)
+                                .lineStyle(StrokeStyle(lineWidth: 2))
+                        }
+                        .chartYScale(domain: lo...hi)
+                        .frame(height: 180)
+                        if let first = points.first, let last = points.last {
+                            let diff = last.rating - first.rating
+                            HStack(spacing: 6) {
+                                Text("\(last.rating)").font(.headline.monospacedDigit())
+                                Text(diff >= 0 ? "+\(diff)" : "\(diff)")
+                                    .font(.callout.monospacedDigit().bold())
+                                    .foregroundStyle(diff >= 0 ? .green : .red)
+                                Text("in this period").font(.caption).foregroundStyle(.secondary)
+                                Spacer()
+                                Text("Peak \(points.map(\.rating).max() ?? 0)").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+                .padding(6)
+            } label: {
+                Label("Rating history", systemImage: "chart.line.uptrend.xyaxis").font(.headline)
+            }
+        }
+    }
+}
+
+/// Win / draw / loss share.
+struct ResultsDonut: View {
+    let win: Int
+    let draw: Int
+    let loss: Int
+
+    var body: some View {
+        let total = max(1, win + draw + loss)
+        Chart {
+            SectorMark(angle: .value("Wins", win), innerRadius: .ratio(0.62), angularInset: 1).foregroundStyle(.green)
+            SectorMark(angle: .value("Draws", draw), innerRadius: .ratio(0.62), angularInset: 1).foregroundStyle(.gray)
+            SectorMark(angle: .value("Losses", loss), innerRadius: .ratio(0.62), angularInset: 1).foregroundStyle(.red)
+        }
+        .chartBackground { _ in
+            VStack(spacing: 0) {
+                Text("\(Int((Double(win) / Double(total) * 100).rounded()))%").font(.headline)
+                Text("wins").font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .help("\(win) wins, \(draw) draws, \(loss) losses")
     }
 }

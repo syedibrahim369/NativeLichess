@@ -1,3 +1,4 @@
+import AppKit
 import ChessCore
 import SwiftUI
 
@@ -68,18 +69,67 @@ struct PieceView: View {
     }
 }
 
+/// A user-drawn annotation: an arrow, or a circle when `from == to`.
+struct BoardShape: Hashable {
+    enum Brush: Hashable {
+        case green, red, blue, yellow
+
+        var color: Color {
+            switch self {
+            case .green: return Color(hex: 0x15781B)
+            case .red: return Color(hex: 0x882020)
+            case .blue: return Color(hex: 0x003088)
+            case .yellow: return Color(hex: 0xE68F00)
+            }
+        }
+
+        init(_ flags: NSEvent.ModifierFlags) {
+            let shift = flags.contains(.shift), alt = flags.contains(.option) || flags.contains(.command)
+            switch (shift, alt) {
+            case (true, true): self = .yellow
+            case (true, false): self = .red
+            case (false, true): self = .blue
+            default: self = .green
+            }
+        }
+    }
+
+    let from: Square
+    let to: Square
+    let brush: Brush
+}
+
+/// A badge drawn in the corner of a square (used by game review: ??, ?, !?, ✓).
+struct SquareBadge: Equatable {
+    let square: Square
+    let symbol: String
+    let color: Color
+}
+
 struct BoardView: View {
     let position: Position
     var orientation: PieceColor = .white
     var lastMove: Move? = nil
-    /// The color the user may move, or nil for a read-only board.
+    /// The color the user may move now, or nil for a read-only board.
     var movable: PieceColor? = nil
+    /// The color that may queue a premove while it is the opponent's turn.
+    var premoveColor: PieceColor? = nil
+    var premove: Move? = nil
     var hint: Square? = nil
     var arrows: [Move] = []
+    var badge: SquareBadge? = nil
     var onMove: ((Move) -> Void)? = nil
+    var onPremove: ((Move?) -> Void)? = nil
 
     @AppStorage(Prefs.boardTheme) private var themeName = BoardTheme.brown.rawValue
     @AppStorage(Prefs.coordinates) private var showCoordinates = true
+    @AppStorage(Prefs.showLegalMoves) private var showLegalMoves = true
+    @AppStorage(Prefs.animateMoves) private var animateMoves = true
+    @AppStorage(Prefs.autoQueen) private var autoQueen = false
+
+    @State private var sprites: [PieceSprite] = []
+    @State private var nextSpriteID = 0
+    @State private var skipAnimationTo: Square?
 
     @State private var selected: Square?
     @State private var dragFrom: Square?
@@ -88,7 +138,16 @@ struct BoardView: View {
     @State private var gestureActive = false
     @State private var promotion: PromotionRequest?
 
+    @State private var shapes: [BoardShape] = []
+    @State private var drawing: BoardShape?
+
     private struct PromotionRequest: Equatable { let from: Square; let to: Square }
+
+    struct PieceSprite: Identifiable, Equatable {
+        let id: Int
+        var piece: Piece
+        var square: Square
+    }
 
     private var theme: BoardTheme { BoardTheme(rawValue: themeName) ?? .brown }
 
@@ -99,15 +158,23 @@ struct BoardView: View {
             ZStack(alignment: .topLeading) {
                 Canvas { ctx, _ in drawBoard(ctx, s) }
 
-                ForEach(occupiedSquares, id: \.self) { sq in
-                    if let piece = position.board[sq], !(sq == dragFrom && dragPoint != nil) {
-                        PieceView(piece: piece, size: s)
-                            .position(center(sq, s))
-                    }
+                ForEach(sprites) { sprite in
+                    PieceView(piece: sprite.piece, size: s)
+                        .position(center(sprite.square, s))
+                        .opacity(sprite.square == dragFrom && dragPoint != nil ? 0 : 1)
                 }
 
-                if !arrows.isEmpty {
-                    Canvas { ctx, _ in drawArrows(ctx, s) }
+                Canvas { ctx, _ in drawShapes(ctx, s) }
+                    .allowsHitTesting(false)
+
+                if let badge {
+                    let c = center(badge.square, s)
+                    Text(badge.symbol)
+                        .font(.system(size: s * 0.2, weight: .heavy))
+                        .foregroundStyle(.white)
+                        .frame(width: s * 0.36, height: s * 0.36)
+                        .background(Circle().fill(badge.color).shadow(radius: 1))
+                        .position(x: c.x + s * 0.4, y: c.y - s * 0.4)
                         .allowsHitTesting(false)
                 }
 
@@ -121,24 +188,89 @@ struct BoardView: View {
                 }
             }
             .frame(width: size, height: size)
-            .clipShape(RoundedRectangle(cornerRadius: 4))
-            .shadow(color: .black.opacity(0.25), radius: 6, y: 3)
             .contentShape(Rectangle())
             .gesture(dragGesture(s), including: promotion == nil ? .all : .subviews)
+            .overlay {
+                RightMouseCatcher(
+                    onDown: { pt, flags in
+                        guard let sq = square(at: pt, s) else { return }
+                        drawing = BoardShape(from: sq, to: sq, brush: .init(flags))
+                    },
+                    onDrag: { pt in
+                        guard let d = drawing, let sq = square(at: pt, s) else { return }
+                        drawing = BoardShape(from: d.from, to: sq, brush: d.brush)
+                    },
+                    onUp: { _ in
+                        guard let d = drawing else { return }
+                        drawing = nil
+                        toggleShape(d)
+                    })
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 4))
+            .shadow(color: .black.opacity(0.25), radius: 6, y: 3)
             .position(x: geo.size.width / 2, y: geo.size.height / 2)
         }
         .aspectRatio(1, contentMode: .fit)
-        .onChange(of: position) {
+        .onAppear { syncSprites(from: nil, to: position, animated: false) }
+        .onChange(of: position) { old, new in
+            let animate = animateMoves && skipAnimationTo == nil
+            skipAnimationTo = nil
+            syncSprites(from: old, to: new, animated: animate)
             selected = nil
             promotion = nil
             dragFrom = nil
             dragPoint = nil
+            shapes = []
         }
         .onChange(of: movable) { selected = nil }
     }
 
-    private var occupiedSquares: [Square] {
-        (0..<64).filter { position.board[$0] != nil }
+    // MARK: Sprites (stable piece identities, so moves can animate)
+
+    private func syncSprites(from old: Position?, to new: Position, animated: Bool) {
+        var bySquare: [Square: PieceSprite] = [:]
+        for sp in sprites { bySquare[sp.square] = sp }
+        var nextID = nextSpriteID
+        var moved = false
+
+        if let old, let m = lastMove, old.board != new.board, old.applying(m).board == new.board,
+           var sprite = bySquare[m.from] {
+            bySquare[m.from] = nil
+            if let p = old.board[m.from], p.kind == .pawn, Sq.file(m.from) != Sq.file(m.to), old.board[m.to] == nil {
+                bySquare[m.to + (p.color == .white ? -8 : 8)] = nil  // en passant
+            }
+            if let p = old.board[m.from], p.kind == .king, abs(Sq.file(m.to) - Sq.file(m.from)) == 2 {
+                let base = Sq.rank(m.from) * 8
+                let (rookFrom, rookTo) = Sq.file(m.to) == 6 ? (base + 7, base + 5) : (base, base + 3)
+                if var rook = bySquare[rookFrom] {
+                    bySquare[rookFrom] = nil
+                    rook.square = rookTo
+                    bySquare[rookTo] = rook
+                }
+            }
+            sprite.square = m.to
+            if let p = new.board[m.to] { sprite.piece = p }
+            bySquare[m.to] = sprite
+            moved = true
+        }
+
+        // Reconcile with the target board (handles jumps, takebacks and new games).
+        var result: [PieceSprite] = []
+        for sq in 0..<64 {
+            guard let piece = new.board[sq] else { continue }
+            if let sp = bySquare[sq], sp.piece == piece {
+                result.append(sp)
+            } else {
+                nextID += 1
+                result.append(PieceSprite(id: nextID, piece: piece, square: sq))
+            }
+        }
+        nextSpriteID = nextID
+        if animated && moved {
+            withAnimation(.easeOut(duration: 0.17)) { sprites = result }
+        } else {
+            sprites = result
+        }
     }
 
     // MARK: Geometry
@@ -173,7 +305,13 @@ struct BoardView: View {
                 ctx.fill(Path(rect(sq, s)), with: .color(Color(hex: 0x9BC700, opacity: 0.41)))
             }
         }
-        if let sel = selected ?? dragFrom {
+        if let pm = premove {
+            for sq in [pm.from, pm.to] {
+                ctx.fill(Path(rect(sq, s)), with: .color(Color(hex: 0x141E55, opacity: 0.45)))
+            }
+        }
+        let active = selected ?? dragFrom
+        if let sel = active {
             ctx.fill(Path(rect(sel, s)), with: .color(Color(hex: 0x14551E, opacity: 0.5)))
         }
         if let h = hint {
@@ -185,11 +323,12 @@ struct BoardView: View {
                 Gradient(colors: [Color(hex: 0xFF0000), Color(hex: 0xE70000, opacity: 0.9), Color(hex: 0xA90000, opacity: 0)]),
                 center: CGPoint(x: r.midX, y: r.midY), startRadius: 0, endRadius: s * 0.62))
         }
-        if let sel = selected ?? dragFrom {
-            let dot = Color(hex: 0x14551E, opacity: 0.5)
-            for m in Set(position.legalMoves(from: sel).map(\.to)) {
-                let r = rect(m, s)
-                if position.board[m] != nil {
+        if let sel = active, showLegalMoves {
+            let isPremove = canPremove(from: sel)
+            let dot = isPremove ? Color(hex: 0x141E55, opacity: 0.45) : Color(hex: 0x14551E, opacity: 0.5)
+            for t in destinations(from: sel) {
+                let r = rect(t, s)
+                if position.board[t] != nil {
                     ctx.stroke(Path(ellipseIn: r.insetBy(dx: s * 0.05, dy: s * 0.05)), with: .color(dot), lineWidth: s * 0.08)
                 } else {
                     ctx.fill(Path(ellipseIn: r.insetBy(dx: s * 0.37, dy: s * 0.37)), with: .color(dot))
@@ -216,27 +355,51 @@ struct BoardView: View {
         }
     }
 
-    private func drawArrows(_ ctx: GraphicsContext, _ s: CGFloat) {
+    private func drawShapes(_ ctx: GraphicsContext, _ s: CGFloat) {
         for (i, m) in arrows.enumerated().reversed() {
-            let a = center(m.from, s), b = center(m.to, s)
-            let dx = b.x - a.x, dy = b.y - a.y
-            let len = hypot(dx, dy)
-            guard len > 0 else { continue }
-            let ux = dx / len, uy = dy / len
-            let head = s * 0.4
-            let tip = CGPoint(x: b.x - ux * s * 0.1, y: b.y - uy * s * 0.1)
-            let base = CGPoint(x: tip.x - ux * head, y: tip.y - uy * head)
-            let color = Color(hex: 0x15781B, opacity: i == 0 ? 0.8 : 0.4)
-            var shaft = Path()
-            shaft.move(to: a)
-            shaft.addLine(to: base)
-            ctx.stroke(shaft, with: .color(color), style: StrokeStyle(lineWidth: s * (i == 0 ? 0.16 : 0.12), lineCap: .round))
-            var tri = Path()
-            tri.move(to: tip)
-            tri.addLine(to: CGPoint(x: base.x - uy * head * 0.55, y: base.y + ux * head * 0.55))
-            tri.addLine(to: CGPoint(x: base.x + uy * head * 0.55, y: base.y - ux * head * 0.55))
-            tri.closeSubpath()
-            ctx.fill(tri, with: .color(color))
+            drawArrow(ctx, s, from: m.from, to: m.to, color: Color(hex: 0x15781B, opacity: i == 0 ? 0.8 : 0.4),
+                      width: s * (i == 0 ? 0.16 : 0.12))
+        }
+        var all = shapes
+        if let d = drawing { all.append(d) }
+        for shape in all {
+            let color = shape.brush.color.opacity(shape == drawing ? 0.5 : 0.8)
+            if shape.from == shape.to {
+                let r = rect(shape.from, s).insetBy(dx: s * 0.06, dy: s * 0.06)
+                ctx.stroke(Path(ellipseIn: r), with: .color(color), lineWidth: s * 0.07)
+            } else {
+                drawArrow(ctx, s, from: shape.from, to: shape.to, color: color, width: s * 0.16)
+            }
+        }
+    }
+
+    private func drawArrow(_ ctx: GraphicsContext, _ s: CGFloat, from: Square, to: Square, color: Color, width: CGFloat) {
+        let a = center(from, s), b = center(to, s)
+        let dx = b.x - a.x, dy = b.y - a.y
+        let len = hypot(dx, dy)
+        guard len > 0 else { return }
+        let ux = dx / len, uy = dy / len
+        let head = s * 0.4
+        let tip = CGPoint(x: b.x - ux * s * 0.1, y: b.y - uy * s * 0.1)
+        let base = CGPoint(x: tip.x - ux * head, y: tip.y - uy * head)
+        var shaft = Path()
+        shaft.move(to: a)
+        shaft.addLine(to: base)
+        ctx.stroke(shaft, with: .color(color), style: StrokeStyle(lineWidth: width, lineCap: .round))
+        var tri = Path()
+        tri.move(to: tip)
+        tri.addLine(to: CGPoint(x: base.x - uy * head * 0.55, y: base.y + ux * head * 0.55))
+        tri.addLine(to: CGPoint(x: base.x + uy * head * 0.55, y: base.y - ux * head * 0.55))
+        tri.closeSubpath()
+        ctx.fill(tri, with: .color(color))
+    }
+
+    private func toggleShape(_ shape: BoardShape) {
+        if let i = shapes.firstIndex(where: { $0.from == shape.from && $0.to == shape.to }) {
+            let existing = shapes.remove(at: i)
+            if existing.brush != shape.brush { shapes.append(shape) }
+        } else {
+            shapes.append(shape)
         }
     }
 
@@ -247,12 +410,24 @@ struct BoardView: View {
         return p.color == movable && position.turn == movable
     }
 
+    private func canPremove(from sq: Square) -> Bool {
+        guard onPremove != nil, let premoveColor, let p = position.board[sq] else { return false }
+        return p.color == premoveColor && position.turn != premoveColor
+    }
+
+    private func destinations(from sq: Square) -> [Square] {
+        if canMove(from: sq) { return Array(Set(position.legalMoves(from: sq).map(\.to))) }
+        if canPremove(from: sq) { return position.premoveDestinations(from: sq) }
+        return []
+    }
+
     private func dragGesture(_ s: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .local)
             .onChanged { v in
                 if !gestureActive {
                     gestureActive = true
-                    if let sq = square(at: v.startLocation, s), canMove(from: sq) {
+                    shapes = []
+                    if let sq = square(at: v.startLocation, s), canMove(from: sq) || canPremove(from: sq) {
                         dragFrom = sq
                         dragWasSelected = selected == sq
                         selected = sq
@@ -266,31 +441,46 @@ struct BoardView: View {
                 gestureActive = false
                 let target = square(at: v.location, s)
                 let from = dragFrom
+                let wasDrag = dragPoint != nil
                 dragFrom = nil
                 dragPoint = nil
                 if let from {
                     if let t = target, t != from {
-                        tryMove(from, t)
+                        tryMove(from, t, dragged: wasDrag)
                     } else if dragWasSelected {
                         selected = nil
                     }
                     return
                 }
-                if let sel = selected, let t = target, position.legalMoves(from: sel).contains(where: { $0.to == t }) {
-                    tryMove(sel, t)
+                if let sel = selected, let t = target, destinations(from: sel).contains(t) {
+                    tryMove(sel, t, dragged: false)
                 } else {
                     selected = nil
+                    if premove != nil { onPremove?(nil) }
                 }
             }
     }
 
-    private func tryMove(_ from: Square, _ to: Square) {
-        let candidates = position.legalMoves(from: from).filter { $0.to == to }
+    private func tryMove(_ from: Square, _ to: Square, dragged: Bool) {
         selected = nil
+        if canPremove(from: from) {
+            guard position.premoveDestinations(from: from).contains(to), let p = position.board[from] else { return }
+            let lastRank = p.color == .white ? 7 : 0
+            let promo: PieceKind? = p.kind == .pawn && Sq.rank(to) == lastRank ? .queen : nil
+            onPremove?(Move(from: from, to: to, promotion: promo))
+            return
+        }
+        let candidates = position.legalMoves(from: from).filter { $0.to == to }
         guard let first = candidates.first else { return }
         if candidates.count > 1 {
-            promotion = PromotionRequest(from: from, to: to)
+            if autoQueen, let q = candidates.first(where: { $0.promotion == .queen }) {
+                if dragged { skipAnimationTo = to }
+                onMove?(q)
+            } else {
+                promotion = PromotionRequest(from: from, to: to)
+            }
         } else {
+            if dragged { skipAnimationTo = to }
             onMove?(first)
         }
     }
@@ -320,5 +510,48 @@ struct BoardView: View {
                 .position(center(sq, s))
             }
         }
+    }
+}
+
+/// Catches right-mouse events for drawing arrows while letting left clicks reach SwiftUI.
+struct RightMouseCatcher: NSViewRepresentable {
+    var onDown: (CGPoint, NSEvent.ModifierFlags) -> Void
+    var onDrag: (CGPoint) -> Void
+    var onUp: (CGPoint) -> Void
+
+    func makeNSView(context: Context) -> CatcherView { CatcherView() }
+
+    func updateNSView(_ view: CatcherView, context: Context) {
+        view.onDown = onDown
+        view.onDrag = onDrag
+        view.onUp = onUp
+    }
+
+    final class CatcherView: NSView {
+        var onDown: ((CGPoint, NSEvent.ModifierFlags) -> Void)?
+        var onDrag: ((CGPoint) -> Void)?
+        var onUp: ((CGPoint) -> Void)?
+
+        override var isFlipped: Bool { true }
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard let type = NSApp.currentEvent?.type,
+                  [.rightMouseDown, .rightMouseDragged, .rightMouseUp].contains(type) else { return nil }
+            return super.hitTest(point)
+        }
+
+        override func rightMouseDown(with event: NSEvent) {
+            onDown?(convert(event.locationInWindow, from: nil), event.modifierFlags)
+        }
+
+        override func rightMouseDragged(with event: NSEvent) {
+            onDrag?(convert(event.locationInWindow, from: nil))
+        }
+
+        override func rightMouseUp(with event: NSEvent) {
+            onUp?(convert(event.locationInWindow, from: nil))
+        }
+
+        override func menu(for event: NSEvent) -> NSMenu? { nil }
     }
 }

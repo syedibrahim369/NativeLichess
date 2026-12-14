@@ -234,6 +234,44 @@ extension LichessAPI {
         try await post("/api/board/game/\(gameId)/\(action)")
     }
 
+    // MARK: Challenges & bots
+
+    func challenges() async throws -> ChallengeList { try await get("/api/challenge") }
+
+    /// Challenges a player (or bot). `days` makes it a correspondence game; neither gives unlimited time.
+    func challenge(_ username: String, rated: Bool, color: String,
+                   clockLimit: Int?, increment: Int?, days: Int?) async throws -> Challenge {
+        var form = ["rated": rated ? "true" : "false", "color": color, "variant": "standard"]
+        if let clockLimit, let increment {
+            form["clock.limit"] = "\(clockLimit)"
+            form["clock.increment"] = "\(increment)"
+        } else if let days {
+            form["days"] = "\(days)"
+        }
+        let d = try await post("/api/challenge/\(username)", form: form)
+        if let env = try? JSONDecoder().decode(ChallengeEnvelope.self, from: d), let c = env.challenge { return c }
+        return try decode(Challenge.self, from: d)
+    }
+
+    func acceptChallenge(_ id: String) async throws { try await post("/api/challenge/\(id)/accept") }
+    func declineChallenge(_ id: String, reason: String = "generic") async throws {
+        try await post("/api/challenge/\(id)/decline", form: ["reason": reason])
+    }
+    func cancelChallenge(_ id: String) async throws { try await post("/api/challenge/\(id)/cancel") }
+
+    func onlineBots(count: Int = 50) async throws -> [User] {
+        try await ndjson("/api/bot/online", query: ["nb": "\(count)"])
+    }
+
+    func ratingHistory(_ username: String) async throws -> [RatingHistory] {
+        try await get("/api/user/\(username)/rating-history")
+    }
+
+    func puzzleBatch(count: Int, difficulty: String) async throws -> [PuzzleResponse] {
+        let b: PuzzleBatch = try await get("/api/puzzle/batch/mix", query: ["nb": "\(count)", "difficulty": difficulty])
+        return b.puzzles
+    }
+
     func boardChat(_ gameId: String, text: String) async throws {
         try await post("/api/board/game/\(gameId)/chat", form: ["room": "player", "text": text])
     }

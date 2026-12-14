@@ -232,9 +232,77 @@ struct BoardState: Decodable {
 }
 
 struct StreamEvent: Decodable {
-    struct Game: Decodable { let gameId: String?; let id: String? }
+    struct Opponent: Decodable { let id: String?; let username: String?; let ai: Int? }
+    struct Game: Decodable { let gameId: String?; let id: String?; let opponent: Opponent?; let source: String?; let speed: String? }
     let type: String
     let game: Game?
+    let challenge: Challenge?
+}
+
+struct Challenge: Decodable, Identifiable, Hashable {
+    struct Player: Decodable, Hashable {
+        let id: String
+        let name: String?
+        let rating: Int?
+        let title: String?
+        let online: Bool?
+        let provisional: Bool?
+        var displayName: String { name ?? id }
+    }
+    struct TimeControl: Decodable, Hashable {
+        let type: String?
+        let limit: Int?
+        let increment: Int?
+        let show: String?
+        let daysPerTurn: Int?
+
+        var label: String {
+            if let show { return show }
+            if let d = daysPerTurn { return "\(d) day\(d == 1 ? "" : "s")/move" }
+            return type == "unlimited" ? "Unlimited" : "?"
+        }
+    }
+    struct Variant: Decodable, Hashable { let key: String?; let name: String? }
+
+    let id: String
+    let status: String?
+    let challenger: Player?
+    let destUser: Player?
+    let variant: Variant?
+    let rated: Bool?
+    let speed: String?
+    let timeControl: TimeControl?
+    let color: String?
+    let declineReason: String?
+
+    var summary: String {
+        [timeControl?.label, rated == true ? "Rated" : "Casual", variant?.key == "standard" ? nil : variant?.name]
+            .compactMap { $0 }.joined(separator: " • ")
+    }
+}
+
+struct ChallengeList: Decodable {
+    let `in`: [Challenge]
+    let out: [Challenge]
+}
+
+struct ChallengeEnvelope: Decodable { let challenge: Challenge? }
+
+struct PuzzleBatch: Decodable { let puzzles: [PuzzleResponse] }
+
+struct RatingHistory: Decodable, Identifiable {
+    let name: String
+    let points: [[Int]]
+    var id: String { name }
+
+    /// Points as (date, rating). Lichess months are 0-based.
+    var entries: [(date: Date, rating: Int)] {
+        points.compactMap { p in
+            guard p.count == 4, let d = DateComponents(calendar: .current, year: p[0], month: p[1] + 1, day: p[2]).date
+            else { return nil }
+            return (d, p[3])
+        }
+    }
 }
 
 struct NowPlaying: Decodable, Identifiable, Hashable {

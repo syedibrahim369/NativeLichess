@@ -21,6 +21,8 @@ struct PlayView: View {
     }
 }
 
+// MARK: - Lobby
+
 struct LobbyView: View {
     @Environment(AppModel.self) private var app
     @State private var ratedSeek = false
@@ -30,148 +32,373 @@ struct LobbyView: View {
     var body: some View {
         @Bindable var lobby = lobby
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 18) {
+                ChallengesPanel()
                 if let e = lobby.error { ErrorBanner(message: e) }
 
-                GroupBox {
-                    VStack(alignment: .leading, spacing: 14) {
-                        LabeledContent("Strength") {
-                            Picker("Strength", selection: $lobby.aiLevel) {
-                                ForEach(1...8, id: \.self) { Text("\($0)").tag($0) }
-                            }
-                            .pickerStyle(.segmented)
-                            .labelsHidden()
-                        }
-                        LabeledContent("Time control") {
-                            Picker("Time control", selection: $lobby.aiClock) {
-                                ForEach(LobbyModel.aiClocks, id: \.self) { Text($0).tag($0) }
-                            }
-                            .pickerStyle(.segmented)
-                            .labelsHidden()
-                        }
-                        LabeledContent("Play as") {
-                            Picker("Play as", selection: $lobby.aiColor) {
-                                Text("White").tag("white")
-                                Text("Random").tag("random")
-                                Text("Black").tag("black")
-                            }
-                            .pickerStyle(.segmented)
-                            .labelsHidden()
-                            .frame(width: 260)
-                        }
-                        HStack {
-                            Spacer()
-                            Button {
-                                Task {
-                                    if let id = await lobby.startAIGame() { app.openGame(id) }
-                                }
-                            } label: {
-                                Text(lobby.isStarting ? "Starting…" : "Play Stockfish")
-                                    .padding(.horizontal, 12)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.large)
-                            .disabled(lobby.isStarting)
-                        }
-                    }
-                    .padding(8)
-                } label: {
-                    Label("Play the computer", systemImage: "cpu").font(.headline)
+                Picker("Mode", selection: $lobby.tab) {
+                    ForEach(LobbyModel.Tab.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+
+                switch lobby.tab {
+                case .computer: computerCard
+                case .pairing: pairingCard
+                case .friends: FriendChallengeCard()
+                case .bots: BotsCard()
                 }
 
-                GroupBox {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text("Find an opponent in the Lichess lobby. Third-party clients can play rapid and classical games.")
-                            .foregroundStyle(.secondary)
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 5), spacing: 12) {
-                            ForEach(LobbyModel.seekPresets) { preset in
-                                seekButton(preset.minutes, preset.increment)
-                            }
-                        }
-                        HStack {
-                            Toggle("Rated", isOn: $ratedSeek)
-                            Spacer()
-                            if lobby.isSeeking {
-                                ProgressView().controlSize(.small)
-                                Text("Waiting for an opponent (\(lobby.seekLabel ?? ""))…")
-                                    .foregroundStyle(.secondary)
-                                Button("Cancel") { lobby.cancelSeek() }
-                            }
-                        }
-                    }
-                    .padding(8)
-                } label: {
-                    Label("Quick pairing", systemImage: "person.2.fill").font(.headline)
-                }
-
-                GroupBox {
-                    VStack(alignment: .leading, spacing: 0) {
-                        if lobby.ongoing.isEmpty {
-                            Text("No games in progress.")
-                                .foregroundStyle(.secondary)
-                                .padding(8)
-                        }
-                        ForEach(lobby.ongoing) { g in
-                            HStack {
-                                Circle()
-                                    .fill(g.color == "white" ? Color.white : Color.black)
-                                    .overlay(Circle().stroke(Color.secondary))
-                                    .frame(width: 10, height: 10)
-                                Text("vs \(opponentName(g))").font(.body.weight(.medium))
-                                if let r = g.opponent?.rating { Text("\(r)").foregroundStyle(.secondary) }
-                                if let s = g.speed { Text(s.capitalized).foregroundStyle(.secondary) }
-                                Spacer()
-                                if g.isMyTurn == true {
-                                    Text("Your turn")
-                                        .font(.caption.weight(.bold))
-                                        .padding(.horizontal, 8).padding(.vertical, 3)
-                                        .background(Capsule().fill(Color.green.opacity(0.25)))
-                                }
-                                Button("Resume") { app.openGame(g.gameId) }
-                            }
-                            .padding(8)
-                            Divider()
-                        }
-                    }
-                } label: {
-                    HStack {
-                        Label("Your ongoing games", systemImage: "clock.arrow.circlepath").font(.headline)
-                        Spacer()
-                        Button { Task { await lobby.loadOngoing() } } label: { Image(systemName: "arrow.clockwise") }
-                            .buttonStyle(.borderless)
-                    }
-                }
+                ongoingCard
             }
             .padding(24)
-            .frame(maxWidth: 760)
+            .frame(maxWidth: 780)
             .frame(maxWidth: .infinity)
         }
         .task { await lobby.loadOngoing() }
     }
 
-    private func opponentName(_ g: NowPlaying) -> String {
-        if let ai = g.opponent?.ai { return "Stockfish level \(ai)" }
-        return g.opponent?.username ?? "?"
+    private var computerCard: some View {
+        @Bindable var lobby = lobby
+        return GroupBox {
+            VStack(alignment: .leading, spacing: 14) {
+                LabeledContent("Strength") {
+                    Picker("Strength", selection: $lobby.aiLevel) {
+                        ForEach(1...8, id: \.self) { Text("\($0)").tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                }
+                LabeledContent("Time control") {
+                    Picker("Time control", selection: $lobby.aiClock) {
+                        ForEach(LobbyModel.aiClocks, id: \.self) { Text($0).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                }
+                LabeledContent("Play as") {
+                    ColorPicker3(selection: $lobby.aiColor)
+                }
+                HStack {
+                    Spacer()
+                    Button {
+                        Task {
+                            if let id = await lobby.startAIGame() { app.openGame(id) }
+                        }
+                    } label: {
+                        Text(lobby.isStarting ? "Starting…" : "Play Stockfish").padding(.horizontal, 12)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .disabled(lobby.isStarting)
+                }
+            }
+            .padding(8)
+        } label: {
+            Label("Play the computer", systemImage: "cpu").font(.headline)
+        }
     }
 
-    private func seekButton(_ minutes: Int, _ inc: Int) -> some View {
-        Button {
-            lobby.seek(minutes: minutes, increment: inc, rated: ratedSeek) { id in app.openGame(id) }
-        } label: {
-            VStack(spacing: 2) {
-                Text("\(minutes)+\(inc)").font(.title2.weight(.semibold))
-                Text(minutes * 60 + inc * 40 >= 1500 ? "Classical" : "Rapid")
-                    .font(.caption).foregroundStyle(.secondary)
+    private var pairingCard: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Find an opponent in the Lichess lobby. Third-party apps can play rapid and classical games in the lobby; challenge friends or bots for faster games.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 5), spacing: 12) {
+                    ForEach(LobbyModel.seekPresets) { preset in
+                        Button {
+                            lobby.seek(minutes: preset.minutes, increment: preset.increment, rated: ratedSeek)
+                        } label: {
+                            VStack(spacing: 2) {
+                                Text(preset.id).font(.title2.weight(.semibold))
+                                Text(preset.minutes * 60 + preset.increment * 40 >= 1500 ? "Classical" : "Rapid")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 64)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(lobby.isSeeking)
+                    }
+                }
+                HStack {
+                    Toggle("Rated", isOn: $ratedSeek)
+                    Spacer()
+                    if lobby.isSeeking {
+                        ProgressView().controlSize(.small)
+                        Text("Waiting for an opponent (\(lobby.seekLabel ?? ""))…").foregroundStyle(.secondary)
+                        Button("Cancel") { lobby.cancelSeek() }
+                    }
+                }
             }
-            .frame(maxWidth: .infinity, minHeight: 64)
+            .padding(8)
+        } label: {
+            Label("Quick pairing", systemImage: "person.2.fill").font(.headline)
         }
-        .buttonStyle(.bordered)
-        .disabled(lobby.isSeeking)
+    }
+
+    private var ongoingCard: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 0) {
+                if lobby.ongoing.isEmpty {
+                    Text("No games in progress.").foregroundStyle(.secondary).padding(8)
+                }
+                ForEach(lobby.ongoing) { g in
+                    HStack {
+                        Circle()
+                            .fill(g.color == "white" ? Color.white : Color.black)
+                            .overlay(Circle().stroke(Color.secondary))
+                            .frame(width: 10, height: 10)
+                        Text("vs \(g.opponent?.ai.map { "Stockfish level \($0)" } ?? g.opponent?.username ?? "?")")
+                            .font(.body.weight(.medium))
+                        if let r = g.opponent?.rating { Text("\(r)").foregroundStyle(.secondary) }
+                        if let s = g.speed { Text(s.capitalized).foregroundStyle(.secondary) }
+                        Spacer()
+                        if g.isMyTurn == true {
+                            Text("Your turn")
+                                .font(.caption.weight(.bold))
+                                .padding(.horizontal, 8).padding(.vertical, 3)
+                                .background(Capsule().fill(Color.green.opacity(0.25)))
+                        }
+                        Button("Resume") { app.openGame(g.gameId) }
+                    }
+                    .padding(8)
+                    Divider()
+                }
+            }
+        } label: {
+            HStack {
+                Label("Your ongoing games", systemImage: "clock.arrow.circlepath").font(.headline)
+                Spacer()
+                Button { Task { await lobby.loadOngoing() } } label: { Image(systemName: "arrow.clockwise") }
+                    .buttonStyle(.borderless)
+                    .help("Refresh")
+            }
+        }
     }
 }
 
+/// White / Random / Black segmented picker.
+struct ColorPicker3: View {
+    @Binding var selection: String
+
+    var body: some View {
+        Picker("Play as", selection: $selection) {
+            Text("White").tag("white")
+            Text("Random").tag("random")
+            Text("Black").tag("black")
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(width: 260)
+    }
+}
+
+/// Time control, color and rated settings shared by friend and bot challenges.
+struct ChallengeSettingsForm: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        @Bindable var lobby = app.lobby
+        VStack(alignment: .leading, spacing: 12) {
+            LabeledContent("Time control") {
+                Picker("Time control", selection: $lobby.challengeSettings.timeControl) {
+                    ForEach(LobbyModel.ChallengeSettings.options, id: \.self) { Text($0).tag($0) }
+                }
+                .labelsHidden()
+                .frame(width: 140)
+            }
+            LabeledContent("Play as") {
+                ColorPicker3(selection: $lobby.challengeSettings.color)
+            }
+            Toggle("Rated", isOn: $lobby.challengeSettings.rated)
+        }
+    }
+}
+
+struct FriendChallengeCard: View {
+    @Environment(AppModel.self) private var app
+    @State private var suggestions: [LightUser] = []
+    @State private var sending = false
+
+    var body: some View {
+        @Bindable var lobby = app.lobby
+        GroupBox {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 0) {
+                    TextField("Lichess username", text: $lobby.friendName)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit(send)
+                    if !suggestions.isEmpty && !suggestions.contains(where: { $0.displayName.lowercased() == lobby.friendName.lowercased() }) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(suggestions.prefix(6).enumerated()), id: \.offset) { _, s in
+                                Button {
+                                    lobby.friendName = s.displayName
+                                    suggestions = []
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Circle().fill(s.online == true ? Color.green : Color.secondary.opacity(0.3)).frame(width: 7, height: 7)
+                                        TitleBadge(title: s.title)
+                                        Text(s.displayName)
+                                        Spacer()
+                                    }
+                                    .padding(.horizontal, 8).padding(.vertical, 5)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .controlBackgroundColor)).shadow(radius: 2))
+                    }
+                }
+                ChallengeSettingsForm()
+                HStack {
+                    Spacer()
+                    Button(action: send) {
+                        Text(sending ? "Sending…" : "Send Challenge").padding(.horizontal, 12)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .disabled(lobby.friendName.trimmingCharacters(in: .whitespaces).isEmpty || sending)
+                }
+            }
+            .padding(8)
+        } label: {
+            Label("Challenge a friend", systemImage: "person.crop.circle.badge.plus").font(.headline)
+        }
+        .task(id: lobby.friendName) {
+            let term = lobby.friendName.trimmingCharacters(in: .whitespaces)
+            guard term.count >= 3 else { suggestions = []; return }
+            try? await Task.sleep(for: .milliseconds(250))
+            if Task.isCancelled { return }
+            suggestions = (try? await LichessAPI.shared.autocomplete(term)) ?? []
+        }
+    }
+
+    private func send() {
+        let name = app.lobby.friendName.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return }
+        sending = true
+        Task {
+            await app.sendChallenge(to: name)
+            sending = false
+        }
+    }
+}
+
+struct BotsCard: View {
+    @Environment(AppModel.self) private var app
+    @State private var filter = ""
+
+    private var bots: [User] {
+        let f = filter.lowercased()
+        return app.bots.bots.filter { f.isEmpty || $0.username.lowercased().contains(f) }
+    }
+
+    var body: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Bots are computer programs with their own Lichess accounts and playing styles. Each bot decides which time controls it accepts.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                ChallengeSettingsForm()
+                Divider()
+                HStack {
+                    TextField("Filter bots", text: $filter).textFieldStyle(.roundedBorder).frame(width: 200)
+                    Spacer()
+                    if app.bots.isLoading { ProgressView().controlSize(.small) }
+                    Button { Task { await app.bots.load() } } label: { Image(systemName: "arrow.clockwise") }
+                        .buttonStyle(.borderless)
+                        .help("Refresh")
+                }
+                if let e = app.bots.error { ErrorBanner(message: e) }
+                ForEach(bots) { bot in
+                    HStack(spacing: 10) {
+                        Image(systemName: "cpu").foregroundStyle(.purple)
+                        Button(bot.username) { app.showPlayer(bot.username) }
+                            .buttonStyle(.link)
+                            .font(.body.weight(.medium))
+                        Spacer()
+                        ForEach(["bullet", "blitz", "rapid"], id: \.self) { key in
+                            if let r = bot.perfs?[key]?.rating, (bot.perfs?[key]?.games ?? 0) > 0 {
+                                Label("\(r)", systemImage: PerfInfo.icon(key))
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                    .help(PerfInfo.name(key))
+                            }
+                        }
+                        Button("Challenge") { Task { await app.sendChallenge(to: bot.username) } }
+                    }
+                    .padding(.vertical, 2)
+                }
+                if bots.isEmpty && !app.bots.isLoading {
+                    Text("No bots online.").foregroundStyle(.secondary)
+                }
+            }
+            .padding(8)
+        } label: {
+            Label("Play a bot", systemImage: "cpu").font(.headline)
+        }
+        .task { if app.bots.bots.isEmpty { await app.bots.load() } }
+    }
+}
+
+/// Incoming and outgoing challenges, shown at the top of the lobby.
+struct ChallengesPanel: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let notice = app.challengeNotice {
+                HStack {
+                    Image(systemName: "info.circle")
+                    Text(notice).fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button { app.challengeNotice = nil } label: { Image(systemName: "xmark") }.buttonStyle(.borderless)
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.12)))
+            }
+            ForEach(app.incomingChallenges) { c in
+                HStack(spacing: 10) {
+                    Image(systemName: "bolt.horizontal.circle.fill").foregroundStyle(.orange).font(.title2)
+                    VStack(alignment: .leading) {
+                        HStack(spacing: 4) {
+                            TitleBadge(title: c.challenger?.title)
+                            Text(c.challenger?.displayName ?? "Someone").bold()
+                            if let r = c.challenger?.rating { Text("(\(r))").foregroundStyle(.secondary) }
+                            Text("challenges you")
+                        }
+                        Text(c.summary).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Decline") { Task { await app.decline(c) } }
+                    Button("Accept") { Task { await app.accept(c) } }
+                        .buttonStyle(.borderedProminent)
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.12)))
+            }
+            ForEach(app.outgoingChallenges) { c in
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text("Waiting for \(c.destUser?.displayName ?? "opponent") to accept").bold()
+                    Text(c.summary).font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Cancel") { Task { await app.cancel(c) } }
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
+            }
+        }
+    }
+}
+
+// MARK: - Live game
+
 struct GameView: View {
     @Environment(AppModel.self) private var app
+    @AppStorage(Prefs.premoves) private var premovesEnabled = true
     @State private var model: GameModel
     @State private var chatText = ""
     @State private var orientationFlipped = false
@@ -184,24 +411,48 @@ struct GameView: View {
     }
 
     private var orientation: PieceColor { orientationFlipped ? model.myColor.opposite : model.myColor }
+    private var isAI: Bool { model.white?.aiLevel != nil || model.black?.aiLevel != nil }
+
+    /// While a move awaits confirmation, show it on the board.
+    private var boardPosition: Position {
+        if let pm = model.pendingMove, model.viewPly == nil { return model.livePosition.applying(pm) }
+        return model.position
+    }
 
     var body: some View {
         BoardLayout {
             VStack(spacing: 8) {
                 playerBar(orientation.opposite)
-                BoardView(position: model.position,
+                BoardView(position: boardPosition,
                           orientation: orientation,
-                          lastMove: model.lastMove,
-                          movable: model.viewPly == nil && model.isMyTurn ? model.myColor : nil,
-                          onMove: { model.play($0) })
+                          lastMove: model.pendingMove ?? model.lastMove,
+                          movable: model.viewPly == nil && model.isMyTurn && model.pendingMove == nil ? model.myColor : nil,
+                          premoveColor: premovesEnabled && model.viewPly == nil && model.pendingMove == nil && model.isPlayer && !model.isOver ? model.myColor : nil,
+                          premove: model.premove,
+                          onMove: { model.userMove($0) },
+                          onPremove: { model.premove = $0 })
+                if model.pendingMove != nil {
+                    HStack {
+                        Button { model.pendingMove = nil } label: {
+                            Label("Cancel", systemImage: "xmark").frame(maxWidth: .infinity)
+                        }
+                        .keyboardShortcut(.escape, modifiers: [])
+                        Button { model.confirmPendingMove() } label: {
+                            Label("Confirm move", systemImage: "checkmark").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.return, modifiers: [])
+                    }
+                    .controlSize(.large)
+                    .frame(maxWidth: 420)
+                }
                 playerBar(orientation)
             }
         } side: {
             VStack(alignment: .leading, spacing: 12) {
                 header
                 if let e = model.error {
-                    ErrorBanner(message: e)
-                        .onTapGesture { model.error = nil }
+                    ErrorBanner(message: e).onTapGesture { model.error = nil }
                 }
                 if let result = model.resultText {
                     Label(result, systemImage: "flag.checkered")
@@ -209,6 +460,10 @@ struct GameView: View {
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.15)))
+                }
+                if model.premove != nil {
+                    Label("Premove set. Click the board to cancel.", systemImage: "forward.frame")
+                        .font(.callout).foregroundStyle(.secondary)
                 }
                 offers
                 MoveListView(line: model.line, currentPly: model.displayedPly) { ply in
@@ -232,22 +487,25 @@ struct GameView: View {
             }
         }
         .task { await model.run(myId: myId) }
+        .onChange(of: model.isOver) { reportState() }
+        .onChange(of: model.white) { reportState() }
         .confirmationDialog("Resign this game?", isPresented: $confirmResign) {
             Button("Resign", role: .destructive) { model.action("resign") }
         }
     }
 
+    private func reportState() {
+        guard model.white != nil else { return }
+        app.gameStateChanged(id: model.gameId, over: model.isOver,
+                             againstHuman: !isAI && model.isPlayer && model.speed != "correspondence")
+    }
+
     private var header: some View {
         HStack {
-            Button {
-                app.activeGameId = nil
-            } label: {
-                Label("Lobby", systemImage: "chevron.backward")
-            }
+            Button { app.activeGameId = nil } label: { Label("Lobby", systemImage: "chevron.backward") }
             Spacer()
             if let speed = model.speed {
-                Text("\(model.rated ? "Rated" : "Casual") • \(speed.capitalized)")
-                    .foregroundStyle(.secondary)
+                Text("\(model.rated ? "Rated" : "Casual") • \(speed.capitalized)").foregroundStyle(.secondary)
             }
             if !model.isOver {
                 Circle().fill(model.connected ? Color.green : Color.orange).frame(width: 8, height: 8)
@@ -259,24 +517,10 @@ struct GameView: View {
     @ViewBuilder
     private var offers: some View {
         if !model.isOver, let from = model.drawOffer, from != model.myColor, model.isPlayer {
-            HStack {
-                Text("Your opponent offers a draw")
-                Spacer()
-                Button("Accept") { model.action("draw/yes") }
-                Button("Decline") { model.action("draw/no") }
-            }
-            .padding(8)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.yellow.opacity(0.15)))
+            offerRow("Your opponent offers a draw", yes: "draw/yes", no: "draw/no")
         }
         if !model.isOver, let from = model.takebackOffer, from != model.myColor, model.isPlayer {
-            HStack {
-                Text("Your opponent proposes a takeback")
-                Spacer()
-                Button("Accept") { model.action("takeback/yes") }
-                Button("Decline") { model.action("takeback/no") }
-            }
-            .padding(8)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.yellow.opacity(0.15)))
+            offerRow("Your opponent proposes a takeback", yes: "takeback/yes", no: "takeback/no")
         }
         if model.opponentGone && !model.isOver {
             HStack {
@@ -289,13 +533,27 @@ struct GameView: View {
         }
     }
 
+    private func offerRow(_ text: String, yes: String, no: String) -> some View {
+        HStack {
+            Text(text)
+            Spacer()
+            Button("Accept") { model.action(yes) }
+            Button("Decline") { model.action(no) }
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.yellow.opacity(0.15)))
+    }
+
     @ViewBuilder
     private var gameActions: some View {
         if model.isOver {
             HStack {
                 Button {
-                    app.analyze(model.line, orientation: model.myColor,
-                                title: "\(model.white?.displayName ?? "White") vs \(model.black?.displayName ?? "Black")")
+                    app.review(model.line, orientation: model.myColor, title: gameTitle)
+                } label: { Label("Review", systemImage: "chart.xyaxis.line").frame(maxWidth: .infinity) }
+                .disabled(model.line.count == 0)
+                Button {
+                    app.analyze(model.line, orientation: model.myColor, title: gameTitle)
                 } label: { Label("Analyze", systemImage: "magnifyingglass").frame(maxWidth: .infinity) }
                 Button { app.activeGameId = nil } label: { Label("New game", systemImage: "plus").frame(maxWidth: .infinity) }
             }
@@ -316,9 +574,12 @@ struct GameView: View {
         }
     }
 
+    private var gameTitle: String {
+        "\(model.white?.displayName ?? "White") vs \(model.black?.displayName ?? "Black")"
+    }
+
     @ViewBuilder
     private var chat: some View {
-        let isAI = model.white?.aiLevel != nil || model.black?.aiLevel != nil
         if !isAI && model.isPlayer {
             VStack(alignment: .leading, spacing: 4) {
                 ScrollView {

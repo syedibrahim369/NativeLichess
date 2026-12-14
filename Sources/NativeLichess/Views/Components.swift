@@ -5,6 +5,7 @@ import SwiftUI
 struct MoveListView: View {
     let line: GameLine
     let currentPly: Int
+    var judgements: [MoveJudgement?]? = nil
     var onSelect: (Int) -> Void
 
     private struct Row: Identifiable {
@@ -67,8 +68,13 @@ struct MoveListView: View {
         if let index {
             let active = currentPly == index + 1
             Button { onSelect(index + 1) } label: {
-                Text(line.sans[index])
-                    .fontWeight(active ? .semibold : .regular)
+                HStack(spacing: 3) {
+                    Text(line.sans[index])
+                        .fontWeight(active ? .semibold : .regular)
+                    if let j = judgements?[safe: index] ?? nil, j.isError {
+                        Text(j.symbol).font(.caption.weight(.heavy)).foregroundStyle(j.color)
+                    }
+                }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
@@ -279,4 +285,8 @@ struct SignInPrompt: View {
             }
         }
     }
+}
+
+extension Array {
+    subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
 }

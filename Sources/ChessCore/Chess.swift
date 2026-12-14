@@ -404,6 +404,25 @@ public struct Position: Hashable, Sendable {
         return !p.isAttacked(k, by: turn.opposite)
     }
 
+    /// Squares a piece could be premoved to while it is the opponent's turn: its moves as if it
+    /// were its side's turn, plus pawn diagonals (the opponent may move a piece there).
+    public func premoveDestinations(from sq: Square) -> [Square] {
+        guard let piece = board[sq] else { return [] }
+        var p = self
+        p.turn = piece.color
+        p.epSquare = nil
+        var targets = Set(p.pseudoLegalMoves(from: sq).map(\.to))
+        if piece.kind == .pawn {
+            let dir = piece.color == .white ? 1 : -1
+            for df in [-1, 1] {
+                if let t = Sq.make(Sq.file(sq) + df, Sq.rank(sq) + dir), board[t]?.color != piece.color {
+                    targets.insert(t)
+                }
+            }
+        }
+        return Array(targets)
+    }
+
     public func isLegal(_ m: Move) -> Bool {
         legalMoves(from: m.from).contains(m)
     }
