@@ -378,3 +378,43 @@ enum PerfInfo {
 extension Double {
     var lichessDate: Date { Date(timeIntervalSince1970: self / 1000) }
 }
+
+// MARK: Opening explorer
+
+enum ExplorerSource: String, CaseIterable, Identifiable {
+    case masters, lichess
+    var id: String { rawValue }
+    var title: String { self == .masters ? "Masters" : "Lichess" }
+}
+
+struct ExplorerResult: Decodable {
+    struct Opening: Decodable, Hashable { let eco: String; let name: String }
+    struct Player: Decodable, Hashable { let name: String?; let rating: Int? }
+    struct Game: Decodable, Hashable, Identifiable {
+        let id: String
+        let winner: String?
+        let white: Player
+        let black: Player
+        let year: Int?
+        let uci: String?
+    }
+    struct MoveStat: Decodable, Hashable, Identifiable {
+        let uci: String
+        let san: String
+        let averageRating: Int?
+        let white: Int
+        let draws: Int
+        let black: Int
+        var id: String { uci }
+        var total: Int { white + draws + black }
+    }
+
+    let white: Int
+    let draws: Int
+    let black: Int
+    let moves: [MoveStat]
+    let topGames: [Game]?
+    let opening: Opening?
+
+    var total: Int { white + draws + black }
+}

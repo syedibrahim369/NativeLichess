@@ -11,8 +11,8 @@ struct PlayView: View {
             if let id = app.activeGameId {
                 GameView(gameId: id, myId: account.account?.id)
                     .id(id)
-            } else if !account.isLoggedIn {
-                SignInPrompt()
+            } else if let game = app.offlineGame {
+                OfflineGameView(model: game)
             } else {
                 LobbyView()
             }
@@ -25,7 +25,12 @@ struct PlayView: View {
 
 struct LobbyView: View {
     @Environment(AppModel.self) private var app
+    @Environment(AccountStore.self) private var account
+    @AppStorage("playOffline") private var offline = false
     @State private var ratedSeek = false
+
+    /// Offline play is the only option until you sign in.
+    private var playingOffline: Bool { offline || !account.isLoggedIn }
 
     private var lobby: LobbyModel { app.lobby }
 
@@ -33,8 +38,21 @@ struct LobbyView: View {
         @Bindable var lobby = lobby
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                if !account.isLoggedIn {
+                    HStack(spacing: 12) {
+                        Image(systemName: "person.crop.circle.badge.questionmark").font(.title2)
+                        Text("Sign in with Lichess to play people, bots and friends. You can play Stockfish offline right now.")
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Button(account.isWorking ? "Signing in…" : "Sign In") { account.login() }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(account.isWorking)
+                    }
+                    .padding(12)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.12)))
+                }
                 ChallengesPanel()
-                if let e = lobby.error { ErrorBanner(message: e) }
+                if let e = lobby.error, account.isLoggedIn { ErrorBanner(message: e) }
 
                 Picker("Mode", selection: $lobby.tab) {
                     ForEach(LobbyModel.Tab.allCases) { Text($0.rawValue).tag($0) }
@@ -44,24 +62,35 @@ struct LobbyView: View {
 
                 switch lobby.tab {
                 case .computer: computerCard
-                case .pairing: pairingCard
-                case .friends: FriendChallengeCard()
-                case .bots: BotsCard()
+                case .pairing where account.isLoggedIn: pairingCard
+                case .friends where account.isLoggedIn: FriendChallengeCard()
+                case .bots where account.isLoggedIn: BotsCard()
+                default: SignInPrompt().frame(minHeight: 240)
                 }
 
-                ongoingCard
+                if account.isLoggedIn { ongoingCard }
             }
             .padding(24)
             .frame(maxWidth: 780)
             .frame(maxWidth: .infinity)
         }
-        .task { await lobby.loadOngoing() }
+        .task(id: account.isLoggedIn) { if account.isLoggedIn { await lobby.loadOngoing() } }
     }
 
     private var computerCard: some View {
         @Bindable var lobby = lobby
         return GroupBox {
             VStack(alignment: .leading, spacing: 14) {
+                LabeledContent("Where") {
+                    Picker("Where", selection: Binding(get: { playingOffline }, set: { offline = $0 })) {
+                        Text("On Lichess").tag(false)
+                        Text("Offline on this Mac").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 320)
+                    .disabled(!account.isLoggedIn)
+                }
                 LabeledContent("Strength") {
                     Picker("Strength", selection: $lobby.aiLevel) {
                         ForEach(1...8, id: \.self) { Text("\($0)").tag($0) }
@@ -69,28 +98,45 @@ struct LobbyView: View {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                 }
-                LabeledContent("Time control") {
-                    Picker("Time control", selection: $lobby.aiClock) {
-                        ForEach(LobbyModel.aiClocks, id: \.self) { Text($0).tag($0) }
+                if !playingOffline {
+                    LabeledContent("Time control") {
+                        Picker("Time control", selection: $lobby.aiClock) {
+                            ForEach(LobbyModel.aiClocks, id: \.self) { Text($0).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
                 }
                 LabeledContent("Play as") {
                     ColorPicker3(selection: $lobby.aiColor)
                 }
                 HStack {
+                    if playingOffline {
+                        Text(StockfishEngine.isAvailable
+                             ? "Untimed, with hints and takebacks. Runs on your Mac, no internet needed."
+                             : "Stockfish isn't available in this build.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
                     Spacer()
                     Button {
-                        Task {
-                            if let id = await lobby.startAIGame() { app.openGame(id) }
+                        if playingOffline {
+                            let color: PieceColor = switch lobby.aiColor {
+                            case "white": .white
+                            case "black": .black
+                            default: Bool.random() ? .white : .black
+                            }
+                            app.playOffline(color: color, level: lobby.aiLevel)
+                        } else {
+                            Task {
+                                if let id = await lobby.startAIGame() { app.openGame(id) }
+                            }
                         }
                     } label: {
                         Text(lobby.isStarting ? "Starting…" : "Play Stockfish").padding(.horizontal, 12)
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
-                    .disabled(lobby.isStarting)
+                    .disabled(lobby.isStarting || (playingOffline && !StockfishEngine.isAvailable))
                 }
             }
             .padding(8)

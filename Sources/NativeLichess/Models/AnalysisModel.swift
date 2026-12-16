@@ -19,6 +19,19 @@ final class AnalysisModel {
     var isReviewing = false
     @ObservationIgnored private var reviewTask: Task<Void, Never>?
 
+    /// Live Stockfish lines for the current position (best first).
+    var engineLines: [StockfishEngine.Line] = []
+    var engineFEN: String?
+    var engineError: String?
+    @ObservationIgnored private var engine: StockfishEngine?
+    static let engineDepth = 24
+    static let engineLineCount = 3
+
+    var explorer: ExplorerResult?
+    var explorerKey: String?
+    var explorerStatus: String?
+    @ObservationIgnored private var explorerCache: [String: ExplorerResult] = [:]
+
     var position: Position { line.positions[ply] }
     var lastMove: Move? { ply > 0 ? line.moves[ply - 1] : nil }
 
@@ -120,6 +133,76 @@ final class AnalysisModel {
         guard parsed.count > 0 else { return false }
         load(parsed, orientation: .white, title: nil, atEnd: false)
         return true
+    }
+
+    // MARK: Local engine
+
+    /// Runs Stockfish on the current position until it reaches `engineDepth` or the task is cancelled.
+    func runEngine() async {
+        let pos = position
+        let fen = pos.fen
+        engineFEN = fen
+        engineLines = []
+        engineError = nil
+        guard pos.outcome == nil else { return }
+        do {
+            try await Task.sleep(for: .milliseconds(120))  // don't start a search for every key repeat
+            if engine == nil { engine = try StockfishEngine() }
+            try await engine?.search(fen: fen, multiPV: Self.engineLineCount, go: "depth \(Self.engineDepth)") { [weak self] lines in
+                Task { @MainActor in
+                    guard let self, self.engineFEN == fen else { return }
+                    self.engineLines = lines
+                }
+            }
+        } catch is CancellationError {
+        } catch {
+            engineError = error.localizedDescription
+            engine = nil
+        }
+    }
+
+    // MARK: Opening explorer
+
+    func fetchExplorer(source: ExplorerSource, signedIn: Bool) async {
+        let fen = position.fen
+        let src: ExplorerSource = source == .lichess && !signedIn ? .masters : source
+        let key = src.rawValue + "|" + fen
+        if let cached = explorerCache[key] {
+            explorer = cached
+            explorerKey = key
+            explorerStatus = nil
+            return
+        }
+        explorerStatus = "Loading…"
+        do {
+            try await Task.sleep(for: .milliseconds(200))
+            let result = try await LichessAPI.shared.explorer(src, fen: fen)
+            explorerCache[key] = result
+            guard position.fen == fen else { return }
+            explorer = result
+            explorerKey = key
+            explorerStatus = nil
+        } catch {
+            if LichessAPI.isCancellation(error) || error is CancellationError { return }
+            explorer = nil
+            explorerKey = nil
+            explorerStatus = error.localizedDescription
+        }
+    }
+
+    /// Opens a game from the explorer's list of top games.
+    func openExplorerGame(_ game: ExplorerResult.Game, source: ExplorerSource) async {
+        do {
+            let pgn = source == .masters
+                ? try await LichessAPI.shared.mastersPGN(game.id)
+                : try await LichessAPI.shared.gamePGN(game.id)
+            if importText(pgn) {
+                title = "\(game.white.name ?? "?") vs \(game.black.name ?? "?")"
+                ply = 0
+            }
+        } catch {
+            explorerStatus = error.localizedDescription
+        }
     }
 
     func fetchEval() async {

@@ -37,6 +37,8 @@ enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
 final class AppModel {
     var selection: SidebarItem? = .puzzles
     var activeGameId: String?
+    /// A game against the bundled Stockfish, played without Lichess.
+    var offlineGame: OfflineGameModel?
 
     /// Real-time or correspondence games against humans that are still running.
     /// While any exist, engine help (cloud eval, review) is switched off.
@@ -62,6 +64,18 @@ final class AppModel {
     func openGame(_ id: String) {
         activeGameId = id
         selection = .play
+    }
+
+    func playOffline(from start: Position = .start, color: PieceColor, level: Int) {
+        offlineGame?.stop()
+        offlineGame = OfflineGameModel(start: start, playerColor: color, level: level)
+        activeGameId = nil
+        selection = .play
+    }
+
+    func closeOfflineGame() {
+        offlineGame?.stop()
+        offlineGame = nil
     }
 
     func analyze(_ line: GameLine, orientation: PieceColor = .white, title: String? = nil, atEnd: Bool = true) {

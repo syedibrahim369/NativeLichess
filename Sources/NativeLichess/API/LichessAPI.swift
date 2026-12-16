@@ -52,8 +52,9 @@ final class LichessAPI: @unchecked Sendable {
                      form: [String: String]? = nil,
                      json: Data? = nil,
                      accept: String = "application/json",
-                     authorized: Bool = true) -> URLRequest {
-        var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)!
+                     authorized: Bool = true,
+                     base: URL? = nil) -> URLRequest {
+        var comps = URLComponents(url: base ?? baseURL, resolvingAgainstBaseURL: false)!
         comps.path = path
         if !query.isEmpty {
             comps.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
@@ -232,6 +233,39 @@ extension LichessAPI {
 
     func boardAction(_ gameId: String, _ action: String) async throws {
         try await post("/api/board/game/\(gameId)/\(action)")
+    }
+
+    // MARK: Opening explorer
+
+    static let explorerURL = URL(string: "https://explorer.lichess.ovh")!
+
+    /// Moves played from a position, from the masters database or the Lichess games database
+    /// (the latter needs a signed-in token).
+    func explorer(_ source: ExplorerSource, fen: String) async throws -> ExplorerResult {
+        var query = ["fen": fen, "moves": "12"]
+        switch source {
+        case .masters:
+            query["topGames"] = "8"
+        case .lichess:
+            query["variant"] = "standard"
+            query["speeds"] = "blitz,rapid,classical"
+            query["ratings"] = "1800,2000,2200,2500"
+            query["topGames"] = "4"
+            query["recentGames"] = "0"
+        }
+        let req = makeRequest("/" + source.rawValue, query: query, base: Self.explorerURL)
+        return try decode(from: try await data(req))
+    }
+
+    func mastersPGN(_ id: String) async throws -> String {
+        let req = makeRequest("/masters/pgn/\(id)", accept: "application/x-chess-pgn", base: Self.explorerURL)
+        return String(decoding: try await data(req), as: UTF8.self)
+    }
+
+    func gamePGN(_ id: String) async throws -> String {
+        let req = makeRequest("/game/export/\(id)", query: ["clocks": "false", "evals": "false"],
+                              accept: "application/x-chess-pgn")
+        return String(decoding: try await data(req), as: UTF8.self)
     }
 
     // MARK: Challenges & bots

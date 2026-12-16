@@ -6,6 +6,7 @@ A fully native macOS client for [Lichess](https://lichess.org), written in Swift
 
 - **Play**:
   - Play Stockfish (levels 1–8), challenge a friend by username, challenge Lichess bots, or find a human opponent through quick pairing.
+  - Play Stockfish offline on your Mac, with no account or internet: untimed, with hints and takebacks. You can also start from any position on the analysis board.
   - Incoming challenges show up in the app with a notification. Accept or decline them there.
   - In games: live clocks, premoves, an optional move confirmation, draw, takeback, resign, abort and chat. You can resume ongoing games.
 - **Game review**: after a game, Stockfish runs on your Mac and checks every move.
@@ -17,7 +18,8 @@ A fully native macOS client for [Lichess](https://lichess.org), written in Swift
   - Solve as many puzzles as you can in 3 or 5 minutes. They get harder as you go.
   - Three mistakes end the run, and your personal bests are kept.
 - **Lichess TV**: live streams of the top game on each channel.
-- **Analysis board**: Lichess cloud evaluation with an eval bar and best-move arrows, plus FEN and PGN import and export.
+- **Analysis board**: Stockfish 19 runs live on your Mac, showing three lines to depth 24 with an eval bar and best-move arrows. FEN and PGN import and export too. Without Stockfish it falls back to Lichess cloud evaluation.
+- **Opening explorer**: the moves played from any position in master games or on Lichess (signed in), with the opening name, win/draw/loss bars, and top games you can open.
 - **Players**:
   - Search with autocomplete. Profiles show ratings, a rating-history graph and a win/draw/loss breakdown.
   - Recent games open in the analysis board, and there are leaderboards.
@@ -39,7 +41,7 @@ open build/NativeLichess.app
 
 Optional, once per Mac: `./scripts/setup-signing.sh` creates a local self-signed signing certificate. Builds then keep the same identity, so macOS doesn't ask again for Keychain access to your saved Lichess token after every rebuild. Without it, builds are signed ad hoc.
 
-Game review needs Stockfish. Install it with `brew install stockfish` before building, and the script copies it into the app bundle (or set `STOCKFISH=/path/to/stockfish`).
+Game review, live analysis and offline play need Stockfish. Install it with `brew install stockfish` before building, and the script copies it into the app bundle (or set `STOCKFISH=/path/to/stockfish`).
 
 To work on it in Xcode, open `Package.swift`, choose the `NativeLichess` scheme and run.
 
