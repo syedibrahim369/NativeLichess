@@ -9,13 +9,18 @@ fi
 CONFIG="${1:-release}"
 swift build -c "$CONFIG" --product NativeLichess
 BIN_DIR="$(swift build -c "$CONFIG" --show-bin-path)"
-APP="build/NativeLichess.app"
-rm -rf "$APP"
+# Assemble and sign outside the project folder: iCloud-synced folders (like the Desktop) keep
+# adding Finder attributes, which codesign rejects. The signed bundle is copied back at the end.
+FINAL="build/NativeLichess.app"
+STAGE="$(mktemp -d)"
+trap 'rm -rf "$STAGE"' EXIT
+APP="$STAGE/NativeLichess.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/NativeLichess" "$APP/Contents/MacOS/NativeLichess"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 if [ -f Resources/AppIcon.icns ]; then cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"; fi
 cp LICENSE "$APP/Contents/Resources/LICENSE.txt"
+cp -R Resources/Pieces "$APP/Contents/Resources/Pieces"
 # Bundle Stockfish (GPLv3) for game review. Set STOCKFISH=/path/to/stockfish to use another build.
 STOCKFISH="${STOCKFISH:-$(command -v stockfish || true)}"
 if [ -n "$STOCKFISH" ] && [ -x "$STOCKFISH" ]; then
@@ -43,6 +48,11 @@ if [ -f "$APP/Contents/MacOS/stockfish" ]; then
 fi
 xattr -cr "$APP"  # iCloud-synced folders can re-add Finder info while we sign
 codesign --force --sign "$SIGN" "$APP" >/dev/null
+codesign --verify --deep "$APP"
+mkdir -p build
+rm -rf "$FINAL"
+ditto --noextattr --noqtn "$APP" "$FINAL"
+APP="$FINAL"
 if [ "$SIGN" = "-" ]; then
   echo "note: ad-hoc signed; run scripts/setup-signing.sh to stop Keychain prompts after rebuilds"
 fi

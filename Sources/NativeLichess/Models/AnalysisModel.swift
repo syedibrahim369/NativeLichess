@@ -110,7 +110,7 @@ final class AnalysisModel {
                     case .some:
                         score = EngineScore(cp: 0)
                     case nil:
-                        let a = try await engine.analyse(fen: pos.fen, movetimeMs: movetimeMs)
+                        let a = try await engine.analyse(fen: pos.fen, movetimeMs: movetimeMs, chess960: pos.chess960)
                         score = a.score
                         best = a.bestMove
                     }
@@ -180,7 +180,8 @@ final class AnalysisModel {
                 engineThreads = threads
             }
             let go = settings.depth > 0 ? "depth \(settings.depth)" : "infinite"
-            try await engine?.search(fen: fen, multiPV: max(1, min(5, settings.lines)), go: go) { [weak self] lines in
+            try await engine?.search(fen: fen, multiPV: max(1, min(5, settings.lines)), go: go,
+                                     chess960: pos.chess960) { [weak self] lines in
                 Task { @MainActor in
                     guard let self, self.engineFEN == fen else { return }
                     self.engineLines = lines

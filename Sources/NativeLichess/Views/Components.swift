@@ -345,3 +345,55 @@ struct SignInPrompt: View {
 extension Array {
     subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
 }
+
+/// Type a move instead of dragging: SAN ("Nf3", "exd5", "O-O"), lower-case ("nf3", "oo")
+/// or UCI ("g1f3"). Press Return to play it.
+struct MoveInputField: View {
+    let position: Position
+    var enabled = true
+    let onMove: (Move) -> Void
+    @State private var text = ""
+    @State private var invalid = false
+
+    var body: some View {
+        TextField("Type a move: e4, Nf3, O-O…", text: $text)
+            .textFieldStyle(.roundedBorder)
+            .font(.body.monospaced())
+            .disabled(!enabled)
+            .onSubmit(submit)
+            .onChange(of: text) { invalid = false }
+            .overlay(alignment: .trailing) {
+                if invalid {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.red).padding(.trailing, 6)
+                        .accessibilityLabel("Not a legal move")
+                }
+            }
+            .help("Type a move and press Return. Lower-case and UCI (g1f3) work too.")
+            .accessibilityLabel("Move input")
+    }
+
+    private func submit() {
+        guard let move = Self.parse(text, in: position) else {
+            invalid = !text.isEmpty
+            if invalid { NSSound.beep() }
+            return
+        }
+        text = ""
+        onMove(move)
+    }
+
+    static func parse(_ raw: String, in position: Position) -> Move? {
+        let t = raw.trimmingCharacters(in: .whitespaces)
+        guard !t.isEmpty else { return nil }
+        let castle = t.lowercased().filter { $0 != "-" }
+        if castle == "oo" || castle == "00" { return position.move(san: "O-O") }
+        if castle == "ooo" || castle == "000" { return position.move(san: "O-O-O") }
+        if let m = position.move(san: t) { return m }
+        if let m = position.move(uci: t.lowercased()) { return m }
+        // "nf3" → "Nf3". A lone "b" file move ("b4", "bxc3") was already tried as a pawn move.
+        if let f = t.first, f.isLowercase, "nbrqk".contains(f) {
+            return position.move(san: f.uppercased() + t.dropFirst())
+        }
+        return nil
+    }
+}

@@ -192,6 +192,7 @@ struct BoardEvent: Decodable {
     let white: BoardPlayer?
     let black: BoardPlayer?
     let initialFen: String?
+    let variant: Challenge.Variant?
     let clock: BoardClock?
     let state: BoardState?
     // gameState
@@ -417,4 +418,172 @@ struct ExplorerResult: Decodable {
     let opening: Opening?
 
     var total: Int { white + draws + black }
+}
+
+// MARK: Puzzle stats
+
+struct PuzzlePerformance: Decodable, Hashable {
+    let firstWins: Int
+    let nb: Int
+    let performance: Int
+    let puzzleRatingAvg: Int
+    let replayWins: Int
+    var winRate: Double { nb > 0 ? Double(firstWins + replayWins) / Double(nb) : 0 }
+}
+
+struct PuzzleDashboard: Decodable {
+    struct Theme: Decodable { let results: PuzzlePerformance; let theme: String }
+    let days: Int
+    let global: PuzzlePerformance
+    let themes: [String: Theme]
+}
+
+// MARK: Broadcasts
+
+struct BroadcastTourInfo: Decodable, Hashable, Identifiable {
+    struct Info: Decodable, Hashable {
+        let format: String?
+        let tc: String?
+        let location: String?
+        let players: String?
+    }
+    let id: String
+    let name: String
+    let slug: String
+    let info: Info?
+    let tier: Int?
+    let description: String?
+}
+
+struct BroadcastRoundInfo: Decodable, Hashable, Identifiable {
+    let id: String
+    let name: String
+    let slug: String
+    let ongoing: Bool?
+    let finished: Bool?
+    let startsAt: Double?
+}
+
+/// What's needed to fetch a round's page.
+struct BroadcastRoundRef: Hashable {
+    let tourSlug: String
+    let slug: String
+    let id: String
+}
+
+struct BroadcastEntry: Decodable, Hashable, Identifiable {
+    let tour: BroadcastTourInfo
+    let round: BroadcastRoundInfo?
+    var id: String { tour.id }
+}
+
+struct BroadcastTop: Decodable {
+    struct Page: Decodable { let currentPageResults: [BroadcastEntry] }
+    let active: [BroadcastEntry]
+    let upcoming: [BroadcastEntry]?
+    let past: Page?
+}
+
+struct BroadcastTour: Decodable {
+    let tour: BroadcastTourInfo
+    let rounds: [BroadcastRoundInfo]
+}
+
+struct BroadcastRoundPage: Decodable {
+    struct Player: Decodable, Hashable {
+        let name: String?
+        let title: String?
+        let rating: Int?
+        let fed: String?
+        let clock: Int?
+    }
+    struct Game: Decodable, Hashable, Identifiable {
+        let id: String
+        let name: String?
+        let fen: String?
+        let players: [Player]?
+        let lastMove: String?
+        let status: String?
+    }
+    let round: BroadcastRoundInfo
+    let tour: BroadcastTourInfo
+    let games: [Game]
+}
+
+// MARK: Studies
+
+struct StudyInfo: Decodable, Hashable, Identifiable {
+    let id: String
+    let name: String
+    let createdAt: Double?
+    let updatedAt: Double?
+}
+
+// MARK: Tournaments
+
+struct Arena: Decodable, Hashable, Identifiable {
+    struct Clock: Decodable, Hashable { let limit: Int; let increment: Int }
+    struct Perf: Decodable, Hashable { let key: String?; let name: String? }
+    struct Variant: Decodable, Hashable { let key: String?; let name: String? }
+    let id: String
+    let fullName: String
+    let minutes: Int?
+    let clock: Clock?
+    let rated: Bool?
+    let nbPlayers: Int?
+    let variant: Variant?
+    let startsAt: Double?
+    let finishesAt: Double?
+    let status: Int?
+    let perf: Perf?
+    let secondsToStart: Int?
+
+    var timeControl: String {
+        guard let c = clock else { return "" }
+        let minutes = Double(c.limit) / 60
+        let m = minutes == minutes.rounded() ? "\(Int(minutes))" : String(format: "%g", minutes)
+        return "\(m)+\(c.increment)"
+    }
+}
+
+struct ArenaList: Decodable {
+    let created: [Arena]
+    let started: [Arena]
+    let finished: [Arena]
+}
+
+struct ArenaDetail: Decodable {
+    struct Standing: Decodable {
+        struct Player: Decodable, Hashable, Identifiable {
+            let name: String
+            let title: String?
+            let rank: Int?
+            let rating: Int?
+            let score: Int?
+            var id: String { name }
+        }
+        let page: Int?
+        let players: [Player]
+    }
+    let id: String
+    let fullName: String
+    let nbPlayers: Int?
+    let isStarted: Bool?
+    let isFinished: Bool?
+    let secondsToStart: Int?
+    let secondsToFinish: Int?
+    let me: Me?
+    let standing: Standing?
+    struct Me: Decodable { let rank: Int?; let withdraw: Bool? }
+}
+
+// MARK: Friends
+
+struct UserStatus: Decodable, Hashable, Identifiable {
+    let id: String
+    let name: String
+    let title: String?
+    let online: Bool?
+    let playing: Bool?
+    let playingId: String?
 }

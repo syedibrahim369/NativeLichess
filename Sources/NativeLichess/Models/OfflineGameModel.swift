@@ -68,6 +68,7 @@ final class OfflineGameModel {
         let level: Int
         let hintsUsed: Int
         let takebacks: Int
+        var chess960: Bool? = nil
     }
 
     private static let saveKey = "offlineGame"
@@ -76,7 +77,7 @@ final class OfflineGameModel {
     static func restore() -> OfflineGameModel? {
         guard let data = UserDefaults.standard.data(forKey: saveKey),
               let saved = try? JSONDecoder().decode(Saved.self, from: data),
-              let start = try? Position(fen: saved.startFEN),
+              let start = try? Position(fen: saved.startFEN, chess960: saved.chess960 ?? false),
               let color = PieceColor(name: saved.playerColor),
               StockfishEngine.isAvailable else { return nil }
         return OfflineGameModel(start: start, playerColor: color, level: saved.level, moves: saved.moves,
@@ -91,7 +92,7 @@ final class OfflineGameModel {
         guard !isOver else { Self.clearSaved(); return }
         let saved = Saved(startFEN: line.initial.fen, moves: line.moves.map(\.uci),
                           playerColor: playerColor.name, level: level,
-                          hintsUsed: hintsUsed, takebacks: takebacks)
+                          hintsUsed: hintsUsed, takebacks: takebacks, chess960: line.initial.chess960)
         if let data = try? JSONEncoder().encode(saved) {
             UserDefaults.standard.set(data, forKey: Self.saveKey)
         }
@@ -129,12 +130,13 @@ final class OfflineGameModel {
         guard let engine else { return }
         let lvl = Self.levels[level - 1]
         let fen = livePosition.fen
+        let is960 = livePosition.chess960
         thinking = true
         engineTask = Task {
             let started = Date()
             do {
                 try await engine.setOption("Skill Level", "\(lvl.skill)")
-                let best = try await engine.search(fen: fen, go: "depth \(lvl.depth) movetime \(lvl.movetimeMs)")
+                let best = try await engine.search(fen: fen, go: "depth \(lvl.depth) movetime \(lvl.movetimeMs)", chess960: is960)
                 // A short minimum pause so instant replies don't feel jarring.
                 let elapsed = Date().timeIntervalSince(started)
                 if elapsed < 0.35 { try await Task.sleep(for: .milliseconds(Int((0.35 - elapsed) * 1000))) }
@@ -165,12 +167,13 @@ final class OfflineGameModel {
     func showHint() {
         guard isMyTurn, let engine else { return }
         let fen = livePosition.fen
+        let is960 = livePosition.chess960
         thinking = true
         Task {
             defer { self.thinking = false }
             do {
                 try await engine.setOption("Skill Level", "20")
-                let best = try await engine.search(fen: fen, go: "depth 16 movetime 800")
+                let best = try await engine.search(fen: fen, go: "depth 16 movetime 800", chess960: is960)
                 guard self.livePosition.fen == fen, let uci = best else { return }
                 self.hint = self.livePosition.move(uci: uci)
                 self.hintsUsed += 1

@@ -105,6 +105,18 @@ final class LichessAPI: @unchecked Sendable {
 
     func data(_ request: URLRequest) async throws -> Data {
         let (data, response) = try await session.data(for: request)
+        // A token without a scope an endpoint checks (e.g. study:read on broadcasts, for
+        // sign-ins made before that scope was requested) is refused even for public data.
+        // Public reads still work anonymously, so retry those without the token.
+        if (response as? HTTPURLResponse)?.statusCode == 403,
+           request.httpMethod ?? "GET" == "GET",
+           request.value(forHTTPHeaderField: "Authorization") != nil,
+           String(decoding: data.prefix(500), as: UTF8.self).localizedCaseInsensitiveContains("missing scope") {
+            var anonymous = request
+            anonymous.setValue(nil, forHTTPHeaderField: "Authorization")
+            let (data2, response2) = try await session.data(for: anonymous)
+            if let http = response2 as? HTTPURLResponse, (200..<300).contains(http.statusCode) { return data2 }
+        }
         try Self.validate(response, data)
         return data
     }
@@ -217,8 +229,9 @@ extension LichessAPI {
         return r.nowPlaying
     }
 
-    func challengeAI(level: Int, color: String, clockLimit: Int?, increment: Int?) async throws -> String {
-        var form = ["level": "\(level)", "color": color, "variant": "standard"]
+    func challengeAI(level: Int, color: String, clockLimit: Int?, increment: Int?,
+                     variant: String = "standard") async throws -> String {
+        var form = ["level": "\(level)", "color": color, "variant": variant]
         if let clockLimit, let increment {
             form["clock.limit"] = "\(clockLimit)"
             form["clock.increment"] = "\(increment)"
@@ -233,6 +246,66 @@ extension LichessAPI {
 
     func boardAction(_ gameId: String, _ action: String) async throws {
         try await post("/api/board/game/\(gameId)/\(action)")
+    }
+
+    // MARK: Puzzle stats
+
+    func puzzleDashboard(days: Int) async throws -> PuzzleDashboard {
+        try await get("/api/puzzle/dashboard/\(days)")
+    }
+
+    // MARK: Broadcasts
+
+    func topBroadcasts() async throws -> BroadcastTop { try await get("/api/broadcast/top") }
+
+    func broadcastTour(_ id: String) async throws -> BroadcastTour { try await get("/api/broadcast/\(id)") }
+
+    func broadcastRound(_ round: BroadcastRoundRef) async throws -> BroadcastRoundPage {
+        try await get("/api/broadcast/\(round.tourSlug)/\(round.slug)/\(round.id)")
+    }
+
+    func broadcastRoundPGN(_ roundId: String) async throws -> String {
+        let req = makeRequest("/api/broadcast/round/\(roundId).pgn", accept: "application/x-chess-pgn")
+        return String(decoding: try await data(req), as: UTF8.self)
+    }
+
+    // MARK: Studies
+
+    func studies(by username: String) async throws -> [StudyInfo] {
+        try await ndjson("/api/study/by/\(username)")
+    }
+
+    func studyPGN(_ id: String) async throws -> String {
+        let req = makeRequest("/api/study/\(id).pgn", query: ["clocks": "false", "comments": "true", "variations": "true"],
+                              accept: "application/x-chess-pgn")
+        return String(decoding: try await data(req), as: UTF8.self)
+    }
+
+    // MARK: Tournaments
+
+    func arenas() async throws -> ArenaList { try await get("/api/tournament") }
+
+    func arena(_ id: String) async throws -> ArenaDetail { try await get("/api/tournament/\(id)") }
+
+    func joinArena(_ id: String) async throws { try await post("/api/tournament/\(id)/join") }
+
+    func withdrawArena(_ id: String) async throws { try await post("/api/tournament/\(id)/withdraw") }
+
+    // MARK: Friends and messages
+
+    func following() async throws -> [User] { try await ndjson("/api/rel/following") }
+
+    func follow(_ username: String) async throws { try await post("/api/rel/follow/\(username)") }
+
+    func unfollow(_ username: String) async throws { try await post("/api/rel/unfollow/\(username)") }
+
+    func onlineStatus(_ ids: [String]) async throws -> [UserStatus] {
+        guard !ids.isEmpty else { return [] }
+        return try await get("/api/users/status", query: ["ids": ids.prefix(100).joined(separator: ","), "withGameIds": "true"])
+    }
+
+    func sendMessage(to username: String, text: String) async throws {
+        try await post("/inbox/\(username)", form: ["text": text])
     }
 
     // MARK: Opening explorer
@@ -274,8 +347,9 @@ extension LichessAPI {
 
     /// Challenges a player (or bot). `days` makes it a correspondence game; neither gives unlimited time.
     func challenge(_ username: String, rated: Bool, color: String,
-                   clockLimit: Int?, increment: Int?, days: Int?) async throws -> Challenge {
-        var form = ["rated": rated ? "true" : "false", "color": color, "variant": "standard"]
+                   clockLimit: Int?, increment: Int?, days: Int?,
+                   variant: String = "standard") async throws -> Challenge {
+        var form = ["rated": rated ? "true" : "false", "color": color, "variant": variant]
         if let clockLimit, let increment {
             form["clock.limit"] = "\(clockLimit)"
             form["clock.increment"] = "\(increment)"

@@ -15,7 +15,7 @@ struct PuzzleRaceView: View {
             case .finished: finishedScreen
             }
         }
-        .navigationTitle("Timed Puzzles")
+        .navigationTitle(model.mode == .streak ? "Puzzle Streak" : "Timed Puzzles")
     }
 
     // MARK: Start
@@ -23,24 +23,39 @@ struct PuzzleRaceView: View {
     private var startScreen: some View {
         @Bindable var model = model
         return VStack(spacing: 18) {
-            Image(systemName: "timer").font(.system(size: 54)).foregroundStyle(.orange)
-            Text("Timed Puzzles").font(.largeTitle.bold())
-            Text("Solve as many puzzles as you can before time runs out. Puzzles get harder as you go. Three wrong moves and your run is over.")
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: 440)
-            Picker("Duration", selection: $model.duration) {
-                ForEach(PuzzleRaceModel.durations, id: \.self) { Text("\($0 / 60) minutes").tag($0) }
+            Picker("Mode", selection: $model.mode) {
+                ForEach(PuzzleRaceModel.Mode.allCases) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(width: 260)
-            HStack(spacing: 28) {
-                ForEach(PuzzleRaceModel.durations, id: \.self) { d in
-                    VStack {
-                        Text("\(model.best(for: d))").font(.title.bold().monospacedDigit())
-                        Text("Best (\(d / 60) min)").font(.caption).foregroundStyle(.secondary)
+            .frame(width: 220)
+            Image(systemName: model.mode == .streak ? "flame" : "timer").font(.system(size: 54)).foregroundStyle(.orange)
+            Text(model.mode == .streak ? "Puzzle Streak" : "Timed Puzzles").font(.largeTitle.bold())
+            Text(model.mode == .streak
+                 ? "No clock. Puzzles start easy and get harder. One wrong move ends your streak, but you can skip one puzzle per run."
+                 : "Solve as many puzzles as you can before time runs out. Puzzles get harder as you go. Three wrong moves and your run is over.")
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: 440)
+            if model.mode == .timed {
+                Picker("Duration", selection: $model.duration) {
+                    ForEach(PuzzleRaceModel.durations, id: \.self) { Text("\($0 / 60) minutes").tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 260)
+                HStack(spacing: 28) {
+                    ForEach(PuzzleRaceModel.durations, id: \.self) { d in
+                        VStack {
+                            Text("\(model.best(for: d))").font(.title.bold().monospacedDigit())
+                            Text("Best (\(d / 60) min)").font(.caption).foregroundStyle(.secondary)
+                        }
                     }
+                }
+            } else {
+                VStack {
+                    Text("\(model.streakBest)").font(.title.bold().monospacedDigit())
+                    Text("Best streak").font(.caption).foregroundStyle(.secondary)
                 }
             }
             Button {
@@ -82,22 +97,32 @@ struct PuzzleRaceView: View {
                 }
         } side: {
             VStack(alignment: .leading, spacing: 16) {
-                TimelineView(.periodic(from: .now, by: 0.2)) { ctx in
-                    let left = max(0, model.endDate.timeIntervalSince(ctx.date))
-                    Text(ClockView.format(left))
-                        .font(.system(size: 44, weight: .bold, design: .monospaced))
-                        .foregroundStyle(left < 15 ? Color.red : Color.primary)
+                if model.mode == .timed {
+                    TimelineView(.periodic(from: .now, by: 0.2)) { ctx in
+                        let left = max(0, model.endDate.timeIntervalSince(ctx.date))
+                        Text(ClockView.format(left))
+                            .font(.system(size: 44, weight: .bold, design: .monospaced))
+                            .foregroundStyle(left < 15 ? Color.red : Color.primary)
+                    }
                 }
                 HStack(alignment: .firstTextBaseline) {
+                    if model.mode == .streak { Image(systemName: "flame.fill").font(.title).foregroundStyle(.orange) }
                     Text("\(model.score)").font(.system(size: 56, weight: .heavy).monospacedDigit())
-                    Text("solved").foregroundStyle(.secondary)
+                    Text(model.mode == .streak ? "in a row" : "solved").foregroundStyle(.secondary)
                 }
-                HStack(spacing: 8) {
-                    ForEach(0..<PuzzleRaceModel.maxStrikes, id: \.self) { i in
-                        Image(systemName: i < model.strikes ? "xmark.circle.fill" : "circle")
-                            .font(.title2)
-                            .foregroundStyle(i < model.strikes ? Color.red : Color.secondary)
+                if model.mode == .timed {
+                    HStack(spacing: 8) {
+                        ForEach(0..<PuzzleRaceModel.maxStrikes, id: \.self) { i in
+                            Image(systemName: i < model.strikes ? "xmark.circle.fill" : "circle")
+                                .font(.title2)
+                                .foregroundStyle(i < model.strikes ? Color.red : Color.secondary)
+                        }
                     }
+                } else {
+                    Button { model.skip() } label: {
+                        Label(model.skipUsed ? "Skip used" : "Skip this puzzle", systemImage: "forward.fill")
+                    }
+                    .disabled(model.skipUsed || !model.canMove)
                 }
                 if let p = model.current {
                     Text("Find the best move for \(model.playerColor == .white ? "White" : "Black").")
@@ -119,9 +144,9 @@ struct PuzzleRaceView: View {
 
     private var finishedScreen: some View {
         VStack(spacing: 16) {
-            Text(model.isNewBest ? "New personal best!" : "Run complete").font(.title.bold())
+            Text(model.isNewBest ? "New personal best!" : (model.mode == .streak ? "Streak over" : "Run complete")).font(.title.bold())
             Text("\(model.score)").font(.system(size: 80, weight: .heavy).monospacedDigit())
-            Text("puzzles solved in \(model.duration / 60) minutes").foregroundStyle(.secondary)
+            Text(model.mode == .streak ? "puzzles in a row" : "puzzles solved in \(model.duration / 60) minutes").foregroundStyle(.secondary)
             if let top = model.results.filter(\.solved).map(\.puzzle.puzzle.rating).max() {
                 Text("Highest solved: \(top)").font(.headline)
             }

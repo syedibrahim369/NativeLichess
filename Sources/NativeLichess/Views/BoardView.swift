@@ -50,9 +50,47 @@ extension Color {
 }
 
 /// Renders a single chess piece from scalable vector glyphs.
+/// Piece artwork: the system's chess glyphs, or one of the bundled open-licence SVG sets
+/// (see Resources/Pieces/README.md for credits).
+enum PieceSet: String, CaseIterable, Identifiable {
+    case classic, cburnett, merida, chessnut, fantasy, spatial
+
+    var id: String { rawValue }
+    var name: String { self == .classic ? "Classic (system font)" : rawValue.capitalized }
+
+    static var current: PieceSet {
+        PieceSet(rawValue: UserDefaults.standard.string(forKey: Prefs.pieceSet) ?? "") ?? .cburnett
+    }
+
+    /// The folder holding the SVGs: inside the app bundle, or the source tree for `swift run`.
+    private static let folder: URL? = {
+        if let r = Bundle.main.resourceURL?.appendingPathComponent("Pieces"),
+           FileManager.default.fileExists(atPath: r.path) { return r }
+        let source = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Resources/Pieces")
+        return FileManager.default.fileExists(atPath: source.path) ? source : nil
+    }()
+
+    @MainActor private static var cache: [String: NSImage] = [:]
+
+    @MainActor
+    func image(for piece: Piece) -> NSImage? {
+        guard self != .classic, let folder = Self.folder else { return nil }
+        let name = (piece.color == .white ? "w" : "b") + String(piece.kind.letter).uppercased()
+        let key = rawValue + name
+        if let img = Self.cache[key] { return img }
+        let img = NSImage(contentsOf: folder.appendingPathComponent("\(rawValue)/\(name).svg"))
+        Self.cache[key] = img
+        return img
+    }
+}
+
 struct PieceView: View {
     let piece: Piece
     let size: CGFloat
+    @AppStorage(Prefs.pieceSet) private var setName = PieceSet.cburnett.rawValue
 
     static let filled: [PieceKind: String] = [
         .king: "\u{265A}", .queen: "\u{265B}", .rook: "\u{265C}",
@@ -64,8 +102,21 @@ struct PieceView: View {
     ]
 
     var body: some View {
+        if let img = (PieceSet(rawValue: setName) ?? .cburnett).image(for: piece) {
+            Image(nsImage: img)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .frame(width: size, height: size)
+                .allowsHitTesting(false)
+        } else {
+            glyph
+        }
+    }
+
+    private var glyph: some View {
         let font = Font.custom("Apple Symbols", size: size * 0.98)
-        ZStack {
+        return ZStack {
             Text(Self.filled[piece.kind]! + "\u{FE0E}")
                 .foregroundStyle(piece.color == .white ? Color.white : Color(white: 0.12))
             Text(Self.outline[piece.kind]! + "\u{FE0E}")
@@ -249,18 +300,20 @@ struct BoardView: View {
             if let p = old.board[m.from], p.kind == .pawn, Sq.file(m.from) != Sq.file(m.to), old.board[m.to] == nil {
                 bySquare[m.to + (p.color == .white ? -8 : 8)] = nil  // en passant
             }
-            if let p = old.board[m.from], p.kind == .king, abs(Sq.file(m.to) - Sq.file(m.from)) == 2 {
+            // Castling (standard or Chess960): the king lands on g/c and the rook beside it.
+            var kingTo = m.to
+            if let castle = old.castlingSide(of: m) {
                 let base = Sq.rank(m.from) * 8
-                let (rookFrom, rookTo) = Sq.file(m.to) == 6 ? (base + 7, base + 5) : (base, base + 3)
-                if var rook = bySquare[rookFrom] {
-                    bySquare[rookFrom] = nil
-                    rook.square = rookTo
-                    bySquare[rookTo] = rook
+                kingTo = base + (castle.kingSide ? 6 : 2)
+                if var rook = bySquare[castle.rook], castle.rook != m.from {
+                    bySquare[castle.rook] = nil
+                    rook.square = base + (castle.kingSide ? 5 : 3)
+                    bySquare[rook.square] = rook
                 }
             }
-            sprite.square = m.to
-            if let p = new.board[m.to] { sprite.piece = p }
-            bySquare[m.to] = sprite
+            sprite.square = kingTo
+            if let p = new.board[kingTo] { sprite.piece = p }
+            bySquare[kingTo] = sprite
             moved = true
         }
 
@@ -426,7 +479,17 @@ struct BoardView: View {
     }
 
     private func destinations(from sq: Square) -> [Square] {
-        if canMove(from: sq) { return Array(Set(position.legalMoves(from: sq).map(\.to))) }
+        if canMove(from: sq) {
+            var targets = Set<Square>()
+            for m in position.legalMoves(from: sq) {
+                targets.insert(m.to)
+                // Chess960: the king's landing square works as well as clicking the rook.
+                if position.chess960, let castle = position.castlingSide(of: m) {
+                    targets.insert(Sq.rank(sq) * 8 + (castle.kingSide ? 6 : 2))
+                }
+            }
+            return Array(targets)
+        }
         if canPremove(from: sq) { return position.premoveDestinations(from: sq) }
         return []
     }
@@ -480,7 +543,8 @@ struct BoardView: View {
             onPremove?(Move(from: from, to: to, promotion: promo))
             return
         }
-        let candidates = position.legalMoves(from: from).filter { $0.to == to }
+        var candidates = position.legalMoves(from: from).filter { $0.to == to }
+        if candidates.isEmpty, let alias = position.move(uci: Sq.name(from) + Sq.name(to)) { candidates = [alias] }
         guard let first = candidates.first else { return }
         if candidates.count > 1 {
             if autoQueen, let q = candidates.first(where: { $0.promotion == .queen }) {

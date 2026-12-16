@@ -83,6 +83,7 @@ struct AnalysisView: View {
                     .frame(maxHeight: .infinity)
                     .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
                 NavigationControls(ply: model.ply, count: model.line.count) { model.go(to: $0) }
+                MoveInputField(position: model.position, enabled: model.position.outcome == nil) { model.play($0) }
             }
         }
         .navigationTitle("Analysis Board")

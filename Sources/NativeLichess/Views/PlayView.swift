@@ -54,11 +54,21 @@ struct LobbyView: View {
                 ChallengesPanel()
                 if let e = lobby.error, account.isLoggedIn { ErrorBanner(message: e) }
 
-                Picker("Mode", selection: $lobby.tab) {
-                    ForEach(LobbyModel.Tab.allCases) { Text($0.rawValue).tag($0) }
+                HStack(spacing: 12) {
+                    Picker("Mode", selection: $lobby.tab) {
+                        ForEach(LobbyModel.Tab.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    Picker("Variant", selection: $lobby.variant) {
+                        Text("Standard").tag("standard")
+                        Text("Chess960").tag("chess960")
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 190)
+                    .help("Chess960 shuffles the back-rank pieces at the start of every game.")
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
 
                 switch lobby.tab {
                 case .computer: computerCard
@@ -125,7 +135,8 @@ struct LobbyView: View {
                             case "black": .black
                             default: Bool.random() ? .white : .black
                             }
-                            app.playOffline(color: color, level: lobby.aiLevel)
+                            let start = lobby.variant == "chess960" ? Position.chess960(Int.random(in: 0..<960)) : .start
+                            app.playOffline(from: start, color: color, level: lobby.aiLevel)
                         } else {
                             Task {
                                 if let id = await lobby.startAIGame() { app.openGame(id) }
@@ -519,6 +530,12 @@ struct GameView: View {
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
                 NavigationControls(ply: model.displayedPly, count: model.line.count) { ply in
                     model.viewPly = ply >= model.line.count ? nil : ply
+                }
+                if model.isPlayer && !model.isOver {
+                    MoveInputField(position: model.livePosition,
+                                   enabled: model.isMyTurn && model.viewPly == nil && model.pendingMove == nil) {
+                        model.userMove($0)
+                    }
                 }
                 gameActions
                 chat

@@ -83,6 +83,7 @@ actor StockfishEngine {
     private var searchDone: CheckedContinuation<String?, Never>?
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
     private var whiteToMove = true
+    private var chess960Mode = false
     private var lines: [Int: Line] = [:]
     private var onUpdate: (@Sendable ([Line]) -> Void)?
     private var lastUpdate = Date.distantPast
@@ -245,11 +246,18 @@ actor StockfishEngine {
     /// `onUpdate` receives the principal variations as they improve. Cancelling the calling
     /// task stops the search early. Returns the best move in UCI, or nil if there is none.
     @discardableResult
-    func search(fen: String, multiPV: Int = 1, go: String,
+    func search(fen: String, multiPV: Int = 1, go: String, chess960: Bool = false,
                 onUpdate: (@Sendable ([Line]) -> Void)? = nil) async throws -> String? {
         try await startIfNeeded()
         await stopAndWait()
         try Task.checkCancellation()
+        // Chess960 positions need it (castling is king-takes-rook); a FEN that only works
+        // as Chess960 switches it on too.
+        let want960 = chess960 || ((try? Position(fen: fen))?.chess960 ?? false)
+        if want960 != chess960Mode {
+            send("setoption name UCI_Chess960 value \(want960)")
+            chess960Mode = want960
+        }
         send("setoption name MultiPV value \(multiPV)")
         send("position fen \(fen)")
         whiteToMove = fen.split(separator: " ").dropFirst().first != "b"
@@ -271,8 +279,8 @@ actor StockfishEngine {
     var lastLines: [Line] { lines.values.sorted { $0.multipv < $1.multipv } }
 
     /// Analyses a position for a fixed time and returns the final score and best move.
-    func analyse(fen: String, movetimeMs: Int) async throws -> Analysis {
-        let best = try await search(fen: fen, go: "movetime \(movetimeMs)")
+    func analyse(fen: String, movetimeMs: Int, chess960: Bool = false) async throws -> Analysis {
+        let best = try await search(fen: fen, go: "movetime \(movetimeMs)", chess960: chess960)
         let top = lines[1]
         return Analysis(score: top?.score ?? EngineScore(cp: 0), bestMove: best, pv: top?.pv ?? [])
     }

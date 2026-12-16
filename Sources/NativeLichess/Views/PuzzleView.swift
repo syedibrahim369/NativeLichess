@@ -3,6 +3,7 @@ import ChessCore
 import SwiftUI
 
 struct PuzzleView: View {
+    @State private var showStats = false
     @Environment(AppModel.self) private var app
     @Environment(AccountStore.self) private var account
 
@@ -37,6 +38,7 @@ struct PuzzleView: View {
             }
         }
         .navigationTitle("Puzzles")
+        .sheet(isPresented: $showStats) { PuzzleStatsSheet() }
         .toolbar {
             ToolbarItemGroup {
                 Picker("Theme", selection: $model.theme) {
@@ -53,6 +55,9 @@ struct PuzzleView: View {
                     Label("Daily Puzzle", systemImage: "calendar")
                 }
                 .help("Load the puzzle of the day")
+                Button { showStats = true } label: { Label("Puzzle Stats", systemImage: "chart.bar") }
+                    .help("Your puzzle results by theme")
+                    .disabled(!account.isLoggedIn)
             }
         }
         .task {
@@ -231,6 +236,93 @@ struct FlowLayout: Layout {
             v.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
             x += size.width + spacing
             rowHeight = max(rowHeight, size.height)
+        }
+    }
+}
+
+/// Your puzzle results over a period, overall and by theme (Lichess puzzle dashboard).
+struct PuzzleStatsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var app
+    @State private var days = 30
+    @State private var dashboard: PuzzleDashboard?
+    @State private var error: String?
+    @State private var empty = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Puzzle Stats").font(.title2.bold())
+                Spacer()
+                Picker("Period", selection: $days) {
+                    Text("7 days").tag(7)
+                    Text("30 days").tag(30)
+                    Text("90 days").tag(90)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 240)
+            }
+            if let error {
+                Text(error).foregroundStyle(.red)
+            } else if empty {
+                Text("No rated puzzles in the last \(days) days. Solve some while signed in and your results by theme will show here.")
+                    .foregroundStyle(.secondary)
+            } else if let d = dashboard {
+                HStack(spacing: 24) {
+                    stat("\(d.global.nb)", "puzzles")
+                    stat("\(Int((d.global.winRate * 100).rounded()))%", "solved")
+                    stat("\(d.global.performance)", "performance")
+                    stat("\(d.global.puzzleRatingAvg)", "avg. puzzle rating")
+                }
+                let themes = d.themes.sorted { $0.value.results.nb > $1.value.results.nb }
+                if themes.isEmpty {
+                    Text("No puzzles in this period.").foregroundStyle(.secondary)
+                } else {
+                    Text("By theme (weakest are the best to practise)").font(.headline)
+                    List(themes, id: \.key) { key, t in
+                        HStack {
+                            Text(t.theme)
+                            Spacer()
+                            Text("\(t.results.nb)").foregroundStyle(.secondary).monospacedDigit().frame(width: 40, alignment: .trailing)
+                            ProgressView(value: t.results.winRate).frame(width: 90)
+                            Text("\(Int((t.results.winRate * 100).rounded()))%").monospacedDigit().frame(width: 44, alignment: .trailing)
+                            Button("Practise") {
+                                app.puzzles.theme = key
+                                app.selection = .puzzles
+                                Task { await app.puzzles.load() }
+                                dismiss()
+                            }
+                            .disabled(!PuzzleModel.themes.contains { $0.0 == key })
+                        }
+                    }
+                    .frame(minHeight: 280)
+                }
+            } else {
+                ProgressView().frame(maxWidth: .infinity)
+            }
+            HStack { Spacer(); Button("Done") { dismiss() }.keyboardShortcut(.defaultAction) }
+        }
+        .padding(20)
+        .frame(width: 620)
+        .task(id: days) {
+            dashboard = nil
+            error = nil
+            empty = false
+            do { dashboard = try await LichessAPI.shared.puzzleDashboard(days: days) }
+            catch let e as LichessError where e.statusCode == 404 {
+                // Lichess answers 404 when there's no rated puzzle activity in the period.
+                self.error = nil
+                empty = true
+            }
+            catch { self.error = error.localizedDescription }
+        }
+    }
+
+    private func stat(_ value: String, _ label: String) -> some View {
+        VStack(alignment: .leading) {
+            Text(value).font(.title.bold().monospacedDigit())
+            Text(label).font(.caption).foregroundStyle(.secondary)
         }
     }
 }

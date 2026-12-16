@@ -12,7 +12,7 @@ final class AccountStore {
     static let clientId = "native-lichess-macos"
     static let callbackScheme = "dev.nativelichess.app"
     static let redirectURI = "dev.nativelichess.app://oauth-callback"
-    static let scopes = "preference:read challenge:read challenge:write board:play puzzle:read puzzle:write"
+    static let scopes = "preference:read challenge:read challenge:write board:play puzzle:read puzzle:write follow:read follow:write msg:write tournament:write study:read"
 
     var account: User?
     var isWorking = false

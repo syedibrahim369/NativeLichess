@@ -15,12 +15,34 @@ final class PuzzleModel {
         case error(String)
     }
 
+    /// Lichess puzzle themes ("angles"), grouped roughly like lichess.org/training/themes.
     static let themes: [(String, String)] = [
-        ("mix", "Healthy mix"), ("mateIn1", "Mate in 1"), ("mateIn2", "Mate in 2"), ("mateIn3", "Mate in 3"),
+        ("mix", "Healthy mix"),
+        // Phases
         ("opening", "Opening"), ("middlegame", "Middlegame"), ("endgame", "Endgame"),
-        ("fork", "Fork"), ("pin", "Pin"), ("skewer", "Skewer"), ("sacrifice", "Sacrifice"),
-        ("discoveredAttack", "Discovered attack"), ("hangingPiece", "Hanging piece"),
-        ("short", "Short puzzle"), ("long", "Long puzzle"),
+        ("rookEndgame", "Rook endgame"), ("pawnEndgame", "Pawn endgame"), ("queenEndgame", "Queen endgame"),
+        ("bishopEndgame", "Bishop endgame"), ("knightEndgame", "Knight endgame"), ("queenRookEndgame", "Queen and rook"),
+        // Motifs
+        ("fork", "Fork"), ("pin", "Pin"), ("skewer", "Skewer"), ("discoveredAttack", "Discovered attack"),
+        ("doubleCheck", "Double check"), ("hangingPiece", "Hanging piece"), ("trappedPiece", "Trapped piece"),
+        ("sacrifice", "Sacrifice"), ("deflection", "Deflection"), ("attraction", "Attraction"),
+        ("clearance", "Clearance"), ("interference", "Interference"), ("intermezzo", "Intermezzo"),
+        ("xRayAttack", "X-ray attack"), ("zugzwang", "Zugzwang"), ("quietMove", "Quiet move"),
+        ("defensiveMove", "Defensive move"), ("capturingDefender", "Capture the defender"),
+        ("exposedKing", "Exposed king"), ("kingsideAttack", "Kingside attack"), ("queensideAttack", "Queenside attack"),
+        ("attackingF2F7", "Attacking f2 or f7"), ("advancedPawn", "Advanced pawn"), ("promotion", "Promotion"),
+        ("underPromotion", "Underpromotion"), ("enPassant", "En passant"), ("castling", "Castling"),
+        // Mates
+        ("mate", "Checkmate"), ("mateIn1", "Mate in 1"), ("mateIn2", "Mate in 2"), ("mateIn3", "Mate in 3"),
+        ("mateIn4", "Mate in 4"), ("mateIn5", "Mate in 5 or more"), ("backRankMate", "Back rank mate"),
+        ("smotheredMate", "Smothered mate"), ("anastasiaMate", "Anastasia's mate"), ("arabianMate", "Arabian mate"),
+        ("bodenMate", "Boden's mate"), ("doubleBishopMate", "Double bishop mate"), ("dovetailMate", "Dovetail mate"),
+        ("hookMate", "Hook mate"),
+        // Goals and lengths
+        ("advantage", "Advantage"), ("crushing", "Crushing"), ("equality", "Equality"),
+        ("oneMove", "One-move puzzle"), ("short", "Short puzzle"), ("long", "Long puzzle"), ("veryLong", "Very long puzzle"),
+        // Origin
+        ("master", "Master games"), ("masterVsMaster", "Master vs master"), ("superGM", "Super GM games"),
     ]
     static let difficulties = ["easiest", "easier", "normal", "harder", "hardest"]
 

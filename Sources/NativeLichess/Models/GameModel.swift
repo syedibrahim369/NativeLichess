@@ -101,8 +101,10 @@ final class GameModel {
             if let me, e.black?.id?.lowercased() == me { myColor = .black; isPlayer = true }
             else if let me, e.white?.id?.lowercased() == me { myColor = .white; isPlayer = true }
             else { myColor = .white; isPlayer = false }
+            let is960 = e.variant?.key == "chess960"
             var initial = Position.start
-            if let fen = e.initialFen, fen != "startpos", let p = try? Position(fen: fen) { initial = p }
+            if let fen = e.initialFen, fen != "startpos", let p = try? Position(fen: fen, chess960: is960) { initial = p }
+            initial.chess960 = initial.chess960 || is960
             if line.initial != initial { line = GameLine(initial: initial); serverMoves = [] }
             if let s = e.state { apply(s, silent: true) }
         case "gameState":
@@ -247,6 +249,8 @@ final class LobbyModel {
     var error: String?
 
     var aiLevel = 3
+    /// "standard" or "chess960", for every kind of game started from the lobby.
+    var variant = "standard"
     var aiColor = "random"
     var aiClock = "10+0"
 
@@ -276,7 +280,8 @@ final class LobbyModel {
         let parts = aiClock.split(separator: "+").compactMap { Int($0) }
         if parts.count == 2 { limit = parts[0] * 60; inc = parts[1] }
         do {
-            return try await LichessAPI.shared.challengeAI(level: aiLevel, color: aiColor, clockLimit: limit, increment: inc)
+            return try await LichessAPI.shared.challengeAI(level: aiLevel, color: aiColor, clockLimit: limit, increment: inc,
+                                                         variant: variant)
         } catch {
             self.error = error.localizedDescription
             return nil
@@ -296,7 +301,7 @@ final class LobbyModel {
                     "rated": rated ? "true" : "false",
                     "time": "\(minutes)",
                     "increment": "\(increment)",
-                    "variant": "standard",
+                    "variant": variant,
                     "color": "random",
                 ]) {}
             } catch {

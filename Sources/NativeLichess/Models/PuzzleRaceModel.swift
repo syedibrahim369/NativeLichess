@@ -2,11 +2,19 @@ import ChessCore
 import Foundation
 import Observation
 
-/// A timed run: solve as many puzzles as possible before the clock runs out or you make three mistakes.
+/// Two ways to run through puzzles. Timed: solve as many as possible before the clock runs
+/// out or you make three mistakes. Streak: no clock, puzzles get harder as you go, and one
+/// mistake ends the run (with one skip allowed).
 @MainActor
 @Observable
 final class PuzzleRaceModel {
     enum Phase { case idle, loading, running, finished }
+    enum Mode: String, CaseIterable, Identifiable {
+        case timed, streak
+        var id: String { rawValue }
+        var title: String { self == .timed ? "Timed" : "Streak" }
+    }
+    static let streakTiers = ["easiest", "easier", "normal", "harder", "hardest"]
 
     struct Result: Identifiable {
         let id = UUID()
@@ -18,6 +26,10 @@ final class PuzzleRaceModel {
     static let durations = [180, 300]
 
     var phase: Phase = .idle
+    var mode: Mode = .timed
+    var skipUsed = false
+    @ObservationIgnored private var tier = 0
+    @ObservationIgnored private var fetchingTier = false
     var duration = 180
     var endDate = Date()
     var score = 0
@@ -42,6 +54,8 @@ final class PuzzleRaceModel {
     var canMove: Bool { phase == .running && !busy && position.turn == playerColor }
 
     func best(for duration: Int) -> Int { UserDefaults.standard.integer(forKey: "raceBest.\(duration)") }
+    var streakBest: Int { UserDefaults.standard.integer(forKey: "streakBest") }
+    private var bestKey: String { mode == .streak ? "streakBest" : "raceBest.\(duration)" }
 
     func start(loggedIn: Bool) async {
         timerTask?.cancel()
@@ -52,15 +66,18 @@ final class PuzzleRaceModel {
         isNewBest = false
         error = nil
         queue = []
+        skipUsed = false
+        tier = 0
         usingBatch = loggedIn
+        let firstTier = mode == .streak ? Self.streakTiers[0] : "easier"
         do {
             if loggedIn {
-                queue = try await LichessAPI.shared.puzzleBatch(count: 50, difficulty: "easier")
+                queue = try await LichessAPI.shared.puzzleBatch(count: mode == .streak ? 15 : 50, difficulty: firstTier)
             }
         } catch {
             usingBatch = false
         }
-        if queue.isEmpty { await refill(count: 6) }
+        if queue.isEmpty { await refill(count: 6, difficulty: firstTier) }
         guard !queue.isEmpty else {
             error = "Couldn't load puzzles. Check your connection and try again."
             phase = .idle
@@ -71,6 +88,7 @@ final class PuzzleRaceModel {
         endDate = Date().addingTimeInterval(TimeInterval(duration))
         phase = .running
         nextPuzzle()
+        guard mode == .timed else { return }
         timerTask = Task {
             while !Task.isCancelled, self.phase == .running {
                 if Date() >= self.endDate { self.finish(); break }
@@ -81,9 +99,9 @@ final class PuzzleRaceModel {
 
     func stop() { finish() }
 
-    private func refill(count: Int) async {
+    private func refill(count: Int, difficulty: String = "easier") async {
         for _ in 0..<count {
-            if let p = try? await LichessAPI.shared.nextPuzzle(angle: nil, difficulty: "easier") {
+            if let p = try? await LichessAPI.shared.nextPuzzle(angle: nil, difficulty: difficulty) {
                 if !queue.contains(where: { $0.puzzle.id == p.puzzle.id }) { queue.append(p) }
             }
         }
@@ -91,7 +109,9 @@ final class PuzzleRaceModel {
 
     private func nextPuzzle() {
         guard phase == .running else { return }
-        if queue.count < 3 && !usingBatch {
+        if mode == .streak {
+            if queue.count < 4 { Task { await loadNextTier() } }
+        } else if queue.count < 3 && !usingBatch {
             Task { await refill(count: 4) }
         }
         guard !queue.isEmpty else {
@@ -119,6 +139,13 @@ final class PuzzleRaceModel {
         Sounds.play(for: move, in: before)
 
         guard move == expected || isMate else {
+            if mode == .streak {
+                results.append(Result(puzzle: p, solved: false))
+                flashResult(false)
+                Sounds.error()
+                finish()
+                return
+            }
             strikes += 1
             results.append(Result(puzzle: p, solved: false))
             flashResult(false)
@@ -147,6 +174,34 @@ final class PuzzleRaceModel {
         }
     }
 
+    /// Streak: the next, harder batch of puzzles.
+    private func loadNextTier() async {
+        guard !fetchingTier, tier + 1 < Self.streakTiers.count || queue.isEmpty else { return }
+        fetchingTier = true
+        defer { fetchingTier = false }
+        tier = min(tier + 1, Self.streakTiers.count - 1)
+        let difficulty = Self.streakTiers[tier]
+        var more: [PuzzleResponse] = []
+        if usingBatch, let batch = try? await LichessAPI.shared.puzzleBatch(count: 15, difficulty: difficulty) {
+            more = batch
+        }
+        if more.isEmpty {
+            for _ in 0..<5 {
+                if let p = try? await LichessAPI.shared.nextPuzzle(angle: nil, difficulty: difficulty) { more.append(p) }
+            }
+        }
+        let seen = Set(results.map(\.puzzle.puzzle.id) + queue.map(\.puzzle.id))
+        queue += more.filter { !seen.contains($0.puzzle.id) }.sorted { $0.puzzle.rating < $1.puzzle.rating }
+        if current == nil, phase == .running { nextPuzzle() }
+    }
+
+    /// Streak: skip the current puzzle once per run.
+    func skip() {
+        guard mode == .streak, !skipUsed, phase == .running else { return }
+        skipUsed = true
+        advance(after: 0)
+    }
+
     private func advance(after ms: Int) {
         busy = true
         Task {
@@ -169,8 +224,8 @@ final class PuzzleRaceModel {
         phase = .finished
         busy = false
         Sounds.gameEnd()
-        if score > best(for: duration) {
-            UserDefaults.standard.set(score, forKey: "raceBest.\(duration)")
+        if score > UserDefaults.standard.integer(forKey: bestKey) {
+            UserDefaults.standard.set(score, forKey: bestKey)
             isNewBest = score > 0
         }
     }

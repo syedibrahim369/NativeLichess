@@ -18,6 +18,9 @@ struct NativeLichessApp: App {
         .defaultSize(width: 1240, height: 840)
         .commands {
             SidebarCommands()
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") { Task { await UpdateChecker.check(userInitiated: true) } }
+            }
             CommandGroup(replacing: .newItem) {
                 Button("New Analysis Board") {
                     app.analysis.reset()
@@ -51,8 +54,12 @@ struct NativeLichessApp: App {
             AnalysisCommands(app: app)
             CommandMenu("Go") {
                 ForEach(Array(SidebarItem.allCases.enumerated()), id: \.element) { i, item in
-                    Button(item.title) { app.selection = item }
-                        .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command)
+                    if i < 9 {
+                        Button(item.title) { app.selection = item }
+                            .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command)
+                    } else {
+                        Button(item.title) { app.selection = item }
+                    }
                 }
             }
             CommandMenu("Puzzles") {
@@ -98,6 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Makes `swift run` behave like a regular app (Dock icon, focus).
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+        Task { @MainActor in UpdateChecker.checkInBackground() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -110,20 +118,33 @@ struct ContentView: View {
     var body: some View {
         @Bindable var app = app
         NavigationSplitView {
-            List(SidebarItem.allCases, selection: $app.selection) { item in
-                Label(item.title, systemImage: item.icon)
-                    .badge(badge(for: item))
+            List(selection: $app.selection) {
+                ForEach(SidebarItem.sections, id: \.0) { section in
+                    Section(section.0) {
+                        ForEach(section.1) { item in
+                            Label(item.title, systemImage: item.icon)
+                                .badge(badge(for: item))
+                                .tag(item)
+                        }
+                    }
+                }
             }
             .navigationSplitViewColumnWidth(min: 190, ideal: 210)
             .safeAreaInset(edge: .bottom) { AccountBadge().padding(10) }
         } detail: {
             switch app.selection ?? .puzzles {
             case .play: PlayView()
+            case .tournaments: TournamentsView()
             case .puzzles: PuzzleView()
             case .race: PuzzleRaceView()
+            case .training: TrainingView()
             case .tv: TVView()
+            case .broadcasts: BroadcastsView()
             case .analysis: AnalysisView()
+            case .editor: BoardEditorView()
+            case .studies: StudiesView()
             case .players: PlayersView()
+            case .friends: FriendsView()
             }
         }
         // One event stream per signed-in account: game starts and challenges.
@@ -187,6 +208,7 @@ struct AccountBadge: View {
 struct SettingsView: View {
     @Environment(AccountStore.self) private var account
     @AppStorage(Prefs.boardTheme) private var themeName = BoardTheme.brown.rawValue
+    @AppStorage(Prefs.pieceSet) private var pieceSetName = PieceSet.cburnett.rawValue
     @AppStorage(Prefs.coordinates) private var showCoordinates = true
     @AppStorage(Prefs.sound) private var soundEnabled = true
     @AppStorage(Prefs.showLegalMoves) private var showLegalMoves = true
@@ -216,6 +238,9 @@ struct SettingsView: View {
                         }
                         .tag(theme.rawValue)
                     }
+                }
+                Picker("Pieces", selection: $pieceSetName) {
+                    ForEach(PieceSet.allCases) { Text($0.name).tag($0.rawValue) }
                 }
                 Toggle("Show board coordinates", isOn: $showCoordinates)
                 Toggle("Show captured pieces and material", isOn: $materialDiff)
@@ -292,7 +317,7 @@ struct SettingsView: View {
                     } header: {
                         Text("Or use a personal API token")
                     } footer: {
-                        Text("Create one at lichess.org/account/oauth/token with the board:play, challenge:write and puzzle scopes. It is stored in your Keychain.")
+                        Text("Create one at lichess.org/account/oauth/token with the board:play, challenge, puzzle, follow, msg:write, tournament:write and study:read scopes. It is stored in your Keychain.")
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -311,11 +336,14 @@ struct SettingsView: View {
 }
 
 struct AboutPane: View {
+    @AppStorage(UpdateChecker.autoKey) private var autoUpdate = true
     var body: some View {
         Form {
             Section {
                 LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev")
                 Link("Source code on GitHub", destination: URL(string: "https://github.com/syedibrahim369/NativeLichess")!)
+                Toggle("Check for updates automatically", isOn: $autoUpdate)
+                Button("Check for Updates…") { Task { await UpdateChecker.check(userInitiated: true) } }
             } footer: {
                 Text("NativeLichess is free software under the GNU General Public License v3. It is not affiliated with lichess.org.")
                     .foregroundStyle(.secondary)

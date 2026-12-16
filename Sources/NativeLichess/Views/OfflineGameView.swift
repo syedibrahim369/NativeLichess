@@ -60,6 +60,11 @@ struct OfflineGameView: View {
                 NavigationControls(ply: model.displayedPly, count: model.line.count) { ply in
                     model.viewPly = ply >= model.line.count ? nil : ply
                 }
+                if !model.isOver {
+                    MoveInputField(position: model.livePosition, enabled: model.isMyTurn && model.viewPly == nil) {
+                        model.userMove($0)
+                    }
+                }
                 if model.hintsUsed > 0 || model.takebacks > 0 {
                     Text("Hints used: \(model.hintsUsed) • Takebacks: \(model.takebacks)")
                         .font(.caption).foregroundStyle(.secondary)
@@ -87,7 +92,7 @@ struct OfflineGameView: View {
                 } label: { Label("Review", systemImage: "chart.xyaxis.line").frame(maxWidth: .infinity) }
                 .disabled(model.line.count == 0)
                 Button {
-                    app.playOffline(color: model.playerColor, level: model.level)
+                    app.playOffline(from: model.line.initial, color: model.playerColor, level: model.level)
                 } label: { Label("Rematch", systemImage: "arrow.clockwise").frame(maxWidth: .infinity) }
                 Button { app.closeOfflineGame() } label: { Label("New game", systemImage: "plus").frame(maxWidth: .infinity) }
             }

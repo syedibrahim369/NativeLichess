@@ -20,10 +20,7 @@ struct PlayersView: View {
                 if let user = model.user {
                     ProfileHeader(user: user)
                     if account.isLoggedIn, account.account?.id != user.id, user.disabled != true {
-                        Button { app.challengePlayer(user.username) } label: {
-                            Label("Challenge \(user.username)", systemImage: "bolt.horizontal.circle")
-                        }
-                        .controlSize(.large)
+                        ProfileActions(username: user.username)
                     }
                     RatingsGrid(perfs: user.perfs ?? [:])
                     if !model.ratingHistory.isEmpty {
@@ -141,7 +138,7 @@ struct PlayersView: View {
 
     private func open(_ g: GameExport, perspective: String) {
         var initial = Position.start
-        if let fen = g.initialFen, let p = try? Position(fen: fen) { initial = p }
+        if let fen = g.initialFen, let p = try? Position(fen: fen, chess960: g.variant == "chess960") { initial = p }
         let line = GameLine.fromSAN(g.moves ?? "", initial: initial)
         let isBlack = g.players.black.user?.id == perspective
         app.analyze(line, orientation: isBlack ? .black : .white,
@@ -442,5 +439,41 @@ struct ResultsDonut: View {
             }
         }
         .help("\(win) wins, \(draw) draws, \(loss) losses")
+    }
+}
+
+/// Challenge, follow and message buttons on another player's profile.
+struct ProfileActions: View {
+    @Environment(AppModel.self) private var app
+    let username: String
+    @State private var messaging = false
+    @State private var error: String?
+    @State private var busy = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Button { app.challengePlayer(username) } label: {
+                    Label("Challenge", systemImage: "bolt.horizontal.circle")
+                }
+                let following = app.friends.isFollowing(username)
+                Button {
+                    busy = true
+                    Task {
+                        do { try await app.friends.setFollowing(username, !following); error = nil }
+                        catch { self.error = error.localizedDescription }
+                        busy = false
+                    }
+                } label: {
+                    Label(following ? "Unfollow" : "Follow", systemImage: following ? "person.badge.minus" : "person.badge.plus")
+                }
+                .disabled(busy)
+                Button { messaging = true } label: { Label("Message", systemImage: "envelope") }
+            }
+            .controlSize(.large)
+            if let error { PermissionNotice(feature: "following players", error: error) }
+        }
+        .task { if !app.friends.loaded { await app.friends.load() } }
+        .sheet(isPresented: $messaging) { MessageSheet(username: username) }
     }
 }

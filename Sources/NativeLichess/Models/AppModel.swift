@@ -5,29 +5,50 @@ import Observation
 import UserNotifications
 
 enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
-    case play, puzzles, race, tv, analysis, players
+    case play, tournaments, puzzles, race, training, tv, broadcasts, analysis, editor, studies, players, friends
+
+    /// Sidebar groups, in order.
+    static let sections: [(String, [SidebarItem])] = [
+        ("Play", [.play, .tournaments]),
+        ("Learn", [.puzzles, .race, .training]),
+        ("Watch", [.tv, .broadcasts]),
+        ("Study", [.analysis, .editor, .studies]),
+        ("Community", [.players, .friends]),
+    ]
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .play: return "Play"
+        case .tournaments: return "Tournaments"
         case .puzzles: return "Puzzles"
-        case .race: return "Timed Puzzles"
+        case .race: return "Timed & Streak"
+        case .training: return "Training"
         case .tv: return "Lichess TV"
+        case .broadcasts: return "Broadcasts"
         case .analysis: return "Analysis Board"
+        case .editor: return "Board Editor"
+        case .studies: return "Studies"
         case .players: return "Players"
+        case .friends: return "Friends"
         }
     }
 
     var icon: String {
         switch self {
         case .play: return "play.circle"
+        case .tournaments: return "trophy"
         case .puzzles: return "puzzlepiece"
         case .race: return "timer"
+        case .training: return "target"
         case .tv: return "tv"
+        case .broadcasts: return "dot.radiowaves.left.and.right"
         case .analysis: return "magnifyingglass"
+        case .editor: return "square.grid.3x3.square"
+        case .studies: return "book.closed"
         case .players: return "person.2"
+        case .friends: return "person.2.wave.2"
         }
     }
 }
@@ -60,6 +81,10 @@ final class AppModel {
     let lobby = LobbyModel()
     let players = PlayersModel()
     let bots = BotsModel()
+    let broadcasts = BroadcastsModel()
+    let studies = StudiesModel()
+    let tournaments = TournamentsModel()
+    let friends = FriendsModel()
 
     func openGame(_ id: String) {
         activeGameId = id
@@ -111,7 +136,8 @@ final class AppModel {
         let s = lobby.challengeSettings
         do {
             let c = try await LichessAPI.shared.challenge(username, rated: s.rated, color: s.color,
-                                                          clockLimit: s.clockLimit, increment: s.increment, days: s.days)
+                                                          clockLimit: s.clockLimit, increment: s.increment, days: s.days,
+                                                          variant: lobby.variant)
             if !outgoingChallenges.contains(where: { $0.id == c.id }) { outgoingChallenges.append(c) }
             challengeNotice = "Challenge sent to \(c.destUser?.displayName ?? username). Waiting for them to accept…"
         } catch {
@@ -240,6 +266,7 @@ enum Notifier {
 
 enum Prefs {
     static let boardTheme = "boardTheme"
+    static let pieceSet = "pieceSet"
     static let coordinates = "showCoordinates"
     static let sound = "soundEnabled"
     static let cloudEval = "cloudEvalEnabled"

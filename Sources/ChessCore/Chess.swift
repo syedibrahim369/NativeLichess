@@ -152,11 +152,75 @@ public struct Position: Hashable, Sendable {
     public var epSquare: Square?
     public var halfmoveClock: Int
     public var fullmoveNumber: Int
+    /// Chess960 (Fischer Random): castling is encoded as king-takes-rook and the rooks
+    /// may start on any file. Set automatically when the FEN needs it.
+    public var chess960 = false
+    /// The file of the castling rook for each right: white king side, white queen side,
+    /// black king side, black queen side.
+    public var rookFiles: [Int] = [7, 0, 7, 0]
+
+    static let allRights: [CastlingRights] = [.whiteKing, .whiteQueen, .blackKing, .blackQueen]
+
+    static func rightIndex(_ r: CastlingRights) -> Int {
+        switch r {
+        case .whiteKing: return 0
+        case .whiteQueen: return 1
+        case .blackKing: return 2
+        default: return 3
+        }
+    }
+
+    static func right(_ color: PieceColor, kingSide: Bool) -> CastlingRights {
+        switch (color, kingSide) {
+        case (.white, true): return .whiteKing
+        case (.white, false): return .whiteQueen
+        case (.black, true): return .blackKing
+        case (.black, false): return .blackQueen
+        }
+    }
+
+    /// The square of the rook that castles for `right`.
+    public func castlingRookSquare(_ r: CastlingRights) -> Square {
+        let rank = (r == .whiteKing || r == .whiteQueen) ? 0 : 7
+        return rank * 8 + rookFiles[Self.rightIndex(r)]
+    }
+
+    /// For a castling move: which side, and the castling rook's square.
+    public func castlingSide(of m: Move) -> (kingSide: Bool, rook: Square)? {
+        guard let k = board[m.from], k.kind == .king, Sq.rank(m.to) == Sq.rank(m.from) else { return nil }
+        if chess960 {
+            guard let r = board[m.to], r.kind == .rook, r.color == k.color else { return nil }
+            return (m.to > m.from, m.to)
+        }
+        guard abs(Sq.file(m.to) - Sq.file(m.from)) == 2 else { return nil }
+        let kingSide = m.to > m.from
+        return (kingSide, castlingRookSquare(Self.right(k.color, kingSide: kingSide)))
+    }
+
+    /// Chess960 starting position number `n` (0...959) in the standard numbering;
+    /// 518 is the classical setup.
+    public static func chess960(_ number: Int) -> Position {
+        var n = ((number % 960) + 960) % 960
+        var rank = [PieceKind?](repeating: nil, count: 8)
+        rank[(n % 4) * 2 + 1] = .bishop; n /= 4
+        rank[(n % 4) * 2] = .bishop; n /= 4
+        func empties() -> [Int] { (0..<8).filter { rank[$0] == nil } }
+        rank[empties()[n % 6]] = .queen; n /= 6
+        let knightPairs = [(0, 1), (0, 2), (0, 3), (0, 4), (1, 2), (1, 3), (1, 4), (2, 3), (2, 4), (3, 4)]
+        let free = empties()
+        rank[free[knightPairs[n].0]] = .knight
+        rank[free[knightPairs[n].1]] = .knight
+        let rest = empties()
+        rank[rest[0]] = .rook; rank[rest[1]] = .king; rank[rest[2]] = .rook
+        let back = String(rank.map { $0!.letter })
+        let fen = "\(back)/pppppppp/8/8/8/8/PPPPPPPP/\(back.uppercased()) w KQkq - 0 1"
+        return try! Position(fen: fen, chess960: true)
+    }
 
     public static let startFEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
     public static let start: Position = try! Position(fen: startFEN)
 
-    public init(fen: String) throws {
+    public init(fen: String, chess960: Bool = false) throws {
         let parts = fen.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ", omittingEmptySubsequences: true)
         guard let placement = parts.first else { throw FENError.invalid(fen) }
         var board = [Piece?](repeating: nil, count: 64)
@@ -181,26 +245,42 @@ public struct Position: Hashable, Sendable {
         }
         self.board = board
         self.turn = parts.count > 1 && parts[1] == "b" ? .black : .white
+        // Castling: KQkq means the outermost rook on that side; file letters (Shredder-FEN
+        // and X-FEN) name the rook. Rights the board can't support are dropped.
         var c: CastlingRights = []
+        var files = [7, 0, 7, 0]
+        var is960 = chess960
         if parts.count > 2 {
-            for ch in parts[2] {
+            for ch in parts[2] where ch != "-" {
+                let color: PieceColor = ch.isUppercase ? .white : .black
+                let rank = color == .white ? 0 : 7
+                guard let kingFile = (0..<8).first(where: { board[rank * 8 + $0] == Piece(.king, color) }) else { continue }
+                let rookFiles = (0..<8).filter { board[rank * 8 + $0] == Piece(.rook, color) }
+                var file: Int?
+                var kingSide = true
                 switch ch {
-                case "K": c.insert(.whiteKing)
-                case "Q": c.insert(.whiteQueen)
-                case "k": c.insert(.blackKing)
-                case "q": c.insert(.blackQueen)
-                default: break
+                case "K", "k":
+                    file = rookFiles.filter { $0 > kingFile }.max()
+                case "Q", "q":
+                    file = rookFiles.filter { $0 < kingFile }.min()
+                    kingSide = false
+                default:
+                    if let a = Character(ch.lowercased()).asciiValue, (97...104).contains(a) {
+                        let f = Int(a) - 97
+                        if rookFiles.contains(f) { file = f; kingSide = f > kingFile }
+                        is960 = true
+                    }
                 }
+                guard let file else { continue }
+                let right = Self.right(color, kingSide: kingSide)
+                c.insert(right)
+                files[Self.rightIndex(right)] = file
+                if kingFile != 4 || file != (kingSide ? 7 : 0) { is960 = true }
             }
         }
-        // Drop castling rights that the board doesn't support.
-        if board[4] != Piece(.king, .white) { c.remove([.whiteKing, .whiteQueen]) }
-        if board[60] != Piece(.king, .black) { c.remove([.blackKing, .blackQueen]) }
-        if board[7] != Piece(.rook, .white) { c.remove(.whiteKing) }
-        if board[0] != Piece(.rook, .white) { c.remove(.whiteQueen) }
-        if board[63] != Piece(.rook, .black) { c.remove(.blackKing) }
-        if board[56] != Piece(.rook, .black) { c.remove(.blackQueen) }
         self.castling = c
+        self.rookFiles = files
+        self.chess960 = is960
         self.epSquare = parts.count > 3 ? Sq.parse(parts[3]) : nil
         self.halfmoveClock = parts.count > 4 ? Int(parts[4]) ?? 0 : 0
         self.fullmoveNumber = parts.count > 5 ? max(1, Int(parts[5]) ?? 1) : 1
@@ -224,11 +304,23 @@ public struct Position: Hashable, Sendable {
             if empty > 0 { row += String(empty) }
             rows.append(row)
         }
+        // X-FEN: KQkq unless another rook stands further out on that side, then the file.
         var c = ""
-        if castling.contains(.whiteKing) { c += "K" }
-        if castling.contains(.whiteQueen) { c += "Q" }
-        if castling.contains(.blackKing) { c += "k" }
-        if castling.contains(.blackQueen) { c += "q" }
+        for right in Self.allRights where castling.contains(right) {
+            let white = right == .whiteKing || right == .whiteQueen
+            let kingSide = right == .whiteKing || right == .blackKing
+            let file = rookFiles[Self.rightIndex(right)]
+            var letter = kingSide ? "K" : "Q"
+            if chess960 {
+                let rank = white ? 0 : 7
+                let color: PieceColor = white ? .white : .black
+                let outer = (0..<8).contains { f in
+                    board[rank * 8 + f] == Piece(.rook, color) && (kingSide ? f > file : f < file)
+                }
+                if outer { letter = String(Array("ABCDEFGH")[file]) }
+            }
+            c += white ? letter : letter.lowercased()
+        }
         if c.isEmpty { c = "-" }
         var ep = "-"
         if let e = epSquare, epCapturePossible(e) { ep = Sq.name(e) }
@@ -356,23 +448,24 @@ public struct Position: Hashable, Sendable {
             for (df, dr) in Self.kingDeltas {
                 if let t = Sq.make(f + df, r + dr), board[t]?.color != us { moves.append(Move(from: sq, to: t)) }
             }
-            // Castling
-            let home = us == .white ? 4 : 60
-            if sq == home {
+            // Castling, standard and Chess960: the king ends on the g or c file and the rook
+            // next to it. Every square either piece crosses must be empty (apart from the two
+            // of them), and the king may not start in, cross or land on an attacked square.
+            let backRank = us == .white ? 0 : 7
+            if r == backRank {
                 let them = us.opposite
-                let kingSide: CastlingRights = us == .white ? .whiteKing : .blackKing
-                let queenSide: CastlingRights = us == .white ? .whiteQueen : .blackQueen
-                if castling.contains(kingSide),
-                   board[home + 3] == Piece(.rook, us),
-                   board[home + 1] == nil, board[home + 2] == nil,
-                   !isAttacked(home, by: them), !isAttacked(home + 1, by: them), !isAttacked(home + 2, by: them) {
-                    moves.append(Move(from: home, to: home + 2))
-                }
-                if castling.contains(queenSide),
-                   board[home - 4] == Piece(.rook, us),
-                   board[home - 1] == nil, board[home - 2] == nil, board[home - 3] == nil,
-                   !isAttacked(home, by: them), !isAttacked(home - 1, by: them), !isAttacked(home - 2, by: them) {
-                    moves.append(Move(from: home, to: home - 2))
+                for kingSide in [true, false] {
+                    let right = Self.right(us, kingSide: kingSide)
+                    guard castling.contains(right) else { continue }
+                    let rookSq = castlingRookSquare(right)
+                    guard board[rookSq] == Piece(.rook, us), kingSide ? rookSq > sq : rookSq < sq else { continue }
+                    let kingDest = backRank * 8 + (kingSide ? 6 : 2)
+                    let rookDest = backRank * 8 + (kingSide ? 5 : 3)
+                    let lo = min(sq, kingDest, rookSq, rookDest), hi = max(sq, kingDest, rookSq, rookDest)
+                    guard (lo...hi).allSatisfy({ $0 == sq || $0 == rookSq || board[$0] == nil }) else { continue }
+                    let step = kingDest >= sq ? 1 : -1
+                    guard !stride(from: sq, through: kingDest, by: step).contains(where: { isAttacked($0, by: them) }) else { continue }
+                    moves.append(chess960 ? Move(from: sq, to: rookSq) : Move(from: sq, to: kingDest))
                 }
             }
         }
@@ -428,6 +521,7 @@ public struct Position: Hashable, Sendable {
     }
 
     public func isCapture(_ m: Move) -> Bool {
+        if castlingSide(of: m) != nil { return false }
         if board[m.to] != nil { return true }
         if let p = board[m.from], p.kind == .pawn, Sq.file(m.from) != Sq.file(m.to) { return true }
         return false
@@ -438,6 +532,19 @@ public struct Position: Hashable, Sendable {
     public func applying(_ m: Move) -> Position {
         var p = self
         guard let piece = board[m.from] else { return p }
+        if let castle = castlingSide(of: m) {
+            let base = Sq.rank(m.from) * 8
+            p.board[m.from] = nil
+            p.board[castle.rook] = nil
+            p.board[base + (castle.kingSide ? 6 : 2)] = piece
+            p.board[base + (castle.kingSide ? 5 : 3)] = Piece(.rook, piece.color)
+            p.castling.remove(piece.color == .white ? [.whiteKing, .whiteQueen] : [.blackKing, .blackQueen])
+            p.epSquare = nil
+            p.halfmoveClock = halfmoveClock + 1
+            if turn == .black { p.fullmoveNumber += 1 }
+            p.turn = turn.opposite
+            return p
+        }
         var capture = board[m.to] != nil
         p.board[m.from] = nil
 
@@ -445,27 +552,14 @@ public struct Position: Hashable, Sendable {
             p.board[m.to + (piece.color == .white ? -8 : 8)] = nil
             capture = true
         }
-        if piece.kind == .king, abs(Sq.file(m.to) - Sq.file(m.from)) == 2 {
-            let base = Sq.rank(m.from) * 8
-            if Sq.file(m.to) == 6 {
-                p.board[base + 5] = p.board[base + 7]; p.board[base + 7] = nil
-            } else {
-                p.board[base + 3] = p.board[base]; p.board[base] = nil
-            }
-        }
         p.board[m.to] = m.promotion.map { Piece($0, piece.color) } ?? piece
 
         if piece.kind == .king {
             p.castling.remove(piece.color == .white ? [.whiteKing, .whiteQueen] : [.blackKing, .blackQueen])
         }
-        for sq in [m.from, m.to] {
-            switch sq {
-            case 0: p.castling.remove(.whiteQueen)
-            case 7: p.castling.remove(.whiteKing)
-            case 56: p.castling.remove(.blackQueen)
-            case 63: p.castling.remove(.blackKing)
-            default: break
-            }
+        for right in Self.allRights where p.castling.contains(right) {
+            let rookSq = castlingRookSquare(right)
+            if rookSq == m.from || rookSq == m.to { p.castling.remove(right) }
         }
         p.epSquare = (piece.kind == .pawn && abs(m.to - m.from) == 16) ? (m.from + m.to) / 2 : nil
         p.halfmoveClock = (piece.kind == .pawn || capture) ? 0 : halfmoveClock + 1
@@ -479,8 +573,17 @@ public struct Position: Hashable, Sendable {
     /// Resolves a UCI move (including king-takes-rook castling notation) to a legal move.
     public func move(uci: String) -> Move? {
         guard var m = Move(uciUnchecked: uci) else { return nil }
-        if let k = board[m.from], k.kind == .king, let r = board[m.to], r.kind == .rook, r.color == k.color {
-            m = Move(from: m.from, to: Sq.file(m.to) > Sq.file(m.from) ? m.from + 2 : m.from - 2)
+        if let k = board[m.from], k.kind == .king {
+            if chess960 {
+                // Also accept the king's destination square ("e1g1") when that isn't a plain king move.
+                if !isLegal(m), Sq.rank(m.to) == Sq.rank(m.from), Sq.file(m.to) == 6 || Sq.file(m.to) == 2 {
+                    let right = Self.right(k.color, kingSide: Sq.file(m.to) == 6)
+                    let castle = Move(from: m.from, to: castlingRookSquare(right))
+                    if castling.contains(right), isLegal(castle) { return castle }
+                }
+            } else if let r = board[m.to], r.kind == .rook, r.color == k.color {
+                m = Move(from: m.from, to: Sq.file(m.to) > Sq.file(m.from) ? m.from + 2 : m.from - 2)
+            }
         }
         return isLegal(m) ? m : nil
     }
@@ -492,14 +595,37 @@ public struct Position: Hashable, Sendable {
         }
         let target = norm(san)
         guard !target.isEmpty else { return nil }
-        return legalMoves().first { norm(self.san($0, withSuffix: false)) == target }
+        // Narrow by destination (or castling) first: building SAN for every legal move is
+        // slow, which matters when parsing long PGN files.
+        let legal = legalMoves()
+        let candidates: [Move]
+        if target.hasPrefix("O-O") {
+            candidates = legal.filter { castlingSide(of: $0) != nil }
+        } else {
+            let c = Array(target)
+            var dest: Square?
+            var k = c.count - 2
+            while k >= 0, dest == nil {
+                if let f = "abcdefgh".firstIndex(of: c[k]), let r = c[k + 1].wholeNumberValue, (1...8).contains(r) {
+                    dest = Sq.make("abcdefgh".distance(from: "abcdefgh".startIndex, to: f), r - 1)
+                }
+                k -= 1
+            }
+            guard let dest else { return nil }
+            candidates = legal.filter { $0.to == dest && castlingSide(of: $0) == nil }
+        }
+        if candidates.count == 1 {
+            // Still confirm the piece letter/pawn file matches, cheaply via SAN of one move.
+            return norm(self.san(candidates[0], withSuffix: false)) == target ? candidates[0] : nil
+        }
+        return candidates.first { norm(self.san($0, withSuffix: false)) == target }
     }
 
     public func san(_ m: Move, withSuffix: Bool = true) -> String {
         guard let piece = board[m.from] else { return m.uci }
         var s = ""
-        if piece.kind == .king, abs(Sq.file(m.to) - Sq.file(m.from)) == 2 {
-            s = Sq.file(m.to) == 6 ? "O-O" : "O-O-O"
+        if let castle = castlingSide(of: m) {
+            s = castle.kingSide ? "O-O" : "O-O-O"
         } else if piece.kind == .pawn {
             if isCapture(m) {
                 s += String(Array("abcdefgh")[Sq.file(m.from)]) + "x"
@@ -640,8 +766,9 @@ public struct GameLine: Hashable, Sendable {
     public func pgn(headers: [(String, String)] = []) -> String {
         var out = ""
         for (k, v) in headers { out += "[\(k) \"\(v)\"]\n" }
-        var fenHeaderNeeded = initial.fen != Position.startFEN
+        var fenHeaderNeeded = initial.fen != Position.startFEN || initial.chess960
         if headers.contains(where: { $0.0 == "FEN" }) { fenHeaderNeeded = false }
+        if initial.chess960, !headers.contains(where: { $0.0 == "Variant" }) { out += "[Variant \"Chess960\"]\n" }
         if fenHeaderNeeded { out += "[SetUp \"1\"]\n[FEN \"\(initial.fen)\"]\n" }
         if !out.isEmpty { out += "\n" }
         var parts: [String] = []
@@ -656,5 +783,146 @@ public struct GameLine: Hashable, Sendable {
         }
         parts.append("*")
         return out + parts.joined(separator: " ")
+    }
+}
+
+// MARK: - PGN
+
+/// One game read from a PGN file: its tags, main line and the comments after each move.
+public struct PGNGame: Sendable {
+    public var tags: [String: String] = [:]
+    public var tagOrder: [String] = []
+    public var line: GameLine
+    /// Comment text keyed by ply: 0 is before the first move, n is after move n.
+    public var comments: [Int: String] = [:]
+    /// Clock times ("1:23:18") from [%clk] annotations, keyed by ply.
+    public var clocks: [Int: String] = [:]
+
+    public func tag(_ name: String) -> String? {
+        guard let v = tags[name], !v.isEmpty, v != "?" else { return nil }
+        return v
+    }
+
+    public var title: String? {
+        guard let w = tag("White"), let b = tag("Black") else { return tag("Event") }
+        return "\(w) vs \(b)"
+    }
+}
+
+public enum PGN {
+    /// Reads every game in a PGN text. Variations are skipped; comments, [%clk] times and
+    /// FEN/Variant tags are honoured.
+    public static func parse(_ text: String) -> [PGNGame] {
+        var games: [PGNGame] = []
+        var tags: [String: String] = [:]
+        var order: [String] = []
+        var movetext = ""
+        func flush() {
+            let trimmed = movetext.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !tags.isEmpty || !trimmed.isEmpty {
+                games.append(game(tags: tags, order: order, movetext: trimmed))
+            }
+            tags = [:]; order = []; movetext = ""
+        }
+        for raw in text.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r" }) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("["), line.hasSuffix("]"), let space = line.firstIndex(of: " ") {
+                if !movetext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { flush() }
+                let name = String(line[line.index(after: line.startIndex)..<space])
+                var value = String(line[line.index(after: space)..<line.index(before: line.endIndex)])
+                    .trimmingCharacters(in: .whitespaces)
+                if value.hasPrefix("\""), value.hasSuffix("\""), value.count >= 2 {
+                    value = String(value.dropFirst().dropLast())
+                }
+                value = value.replacingOccurrences(of: "\\\"", with: "\"")
+                if tags[name] == nil { order.append(name) }
+                tags[name] = value
+            } else if !line.hasPrefix("%") {
+                movetext += line + "\n"
+            }
+        }
+        flush()
+        return games
+    }
+
+    static func game(tags: [String: String], order: [String], movetext: String) -> PGNGame {
+        let is960 = (tags["Variant"] ?? "").lowercased().contains("960")
+        var initial = Position.start
+        if let fen = tags["FEN"], let p = try? Position(fen: fen, chess960: is960) {
+            initial = p
+        } else if is960 {
+            initial.chess960 = true
+        }
+        var game = PGNGame(tags: tags, tagOrder: order, line: GameLine(initial: initial))
+        var token = ""
+        var stopped = false
+        var chars = Array(movetext)
+        chars.append(" ")
+        var i = 0
+
+        func addComment(_ text: String) {
+            var t = text
+            if let r = t.range(of: #"\[%clk\s+([0-9:.]+)\]"#, options: .regularExpression) {
+                let clk = t[r].dropFirst(6).dropLast().trimmingCharacters(in: .whitespaces)
+                game.clocks[game.line.count] = clk
+            }
+            t = t.replacingOccurrences(of: #"\[%[^\]]*\]"#, with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !t.isEmpty else { return }
+            let ply = game.line.count
+            game.comments[ply] = game.comments[ply].map { $0 + " " + t } ?? t
+        }
+        func flushToken() {
+            defer { token = "" }
+            guard !stopped, !token.isEmpty else { return }
+            var t = Substring(token)
+            while let f = t.first, f.isNumber { t = t.dropFirst() }
+            while t.first == "." { t = t.dropFirst() }
+            if t.isEmpty || ["1-0", "0-1", "1/2-1/2", "*", "½-½"].contains(String(token)) { return }
+            if t.hasPrefix("$") { return }
+            let san = String(t).trimmingCharacters(in: CharacterSet(charactersIn: "!?"))
+            if san == "--" || san == "Z0" || !game.line.play(san: san) { stopped = true }
+        }
+
+        while i < chars.count {
+            let ch = chars[i]
+            switch ch {
+            case "{":
+                flushToken()
+                var j = i + 1
+                var text = ""
+                while j < chars.count, chars[j] != "}" { text.append(chars[j]); j += 1 }
+                if !stopped { addComment(text) }
+                i = j
+            case ";":
+                flushToken()
+                var j = i + 1
+                var text = ""
+                while j < chars.count, chars[j] != "\n" { text.append(chars[j]); j += 1 }
+                if !stopped { addComment(text) }
+                i = j
+            case "(":
+                flushToken()
+                var depth = 1
+                var j = i + 1
+                while j < chars.count, depth > 0 {
+                    if chars[j] == "{" {
+                        while j < chars.count, chars[j] != "}" { j += 1 }
+                    } else if chars[j] == "(" {
+                        depth += 1
+                    } else if chars[j] == ")" {
+                        depth -= 1
+                    }
+                    j += 1
+                }
+                i = j - 1
+            case " ", "\n", "\t", "\r", ")":
+                flushToken()
+            default:
+                token.append(ch)
+            }
+            i += 1
+        }
+        return game
     }
 }
