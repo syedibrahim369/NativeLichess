@@ -24,8 +24,21 @@ final class AnalysisModel {
     var engineFEN: String?
     var engineError: String?
     @ObservationIgnored private var engine: StockfishEngine?
-    static let engineDepth = 24
-    static let engineLineCount = 3
+    @ObservationIgnored private var engineThreads = 0
+
+    /// Analysis settings, from the Engine pane in Settings.
+    struct EngineSettings: Hashable {
+        var lines = 3
+        var depth = 24        // 0 = keep searching until you move on
+        var threads = 0       // 0 = automatic
+
+        static var current: EngineSettings {
+            let d = UserDefaults.standard
+            return EngineSettings(lines: d.object(forKey: Prefs.engineLines) as? Int ?? 3,
+                                  depth: d.object(forKey: Prefs.engineDepth) as? Int ?? 24,
+                                  threads: d.object(forKey: Prefs.engineThreads) as? Int ?? 0)
+        }
+    }
 
     var explorer: ExplorerResult?
     var explorerKey: String?
@@ -117,12 +130,24 @@ final class AnalysisModel {
     }
 
     /// Loads either a FEN or PGN/SAN movetext.
-    func importText(_ text: String) -> Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// A PGN file can hold many games: only the first is loaded. The title comes from its
+    /// White and Black tags, else `title`.
+    func importText(_ text: String, title fallbackTitle: String? = nil) -> Bool {
+        var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let pos = try? Position(fen: trimmed), trimmed.split(separator: "/").count >= 8, pos.kingSquare(.white) != nil {
             load(GameLine(initial: pos), orientation: pos.turn, title: nil, atEnd: true)
             return true
         }
+        if let first = trimmed.range(of: "[Event "),
+           let second = trimmed.range(of: "\n[Event ", range: first.upperBound..<trimmed.endIndex) {
+            trimmed = String(trimmed[..<second.lowerBound])
+        }
+        func tag(_ name: String) -> String? {
+            guard let r = trimmed.range(of: "\\[\(name) \"([^\"]*)\"\\]", options: .regularExpression) else { return nil }
+            let value = String(trimmed[r].dropFirst(name.count + 3).dropLast(2))
+            return value.isEmpty || value == "?" ? nil : value
+        }
+        let tagTitle = tag("White").flatMap { w in tag("Black").map { "\(w) vs \($0)" } }
         var initial = Position.start
         if let r = trimmed.range(of: #"\[FEN "([^"]+)"\]"#, options: .regularExpression) {
             let fen = trimmed[r].dropFirst(6).dropLast(2)
@@ -131,13 +156,13 @@ final class AnalysisModel {
         let movetext = trimmed.split(separator: "\n").filter { !$0.hasPrefix("[") }.joined(separator: " ")
         let parsed = GameLine.fromSAN(movetext, initial: initial)
         guard parsed.count > 0 else { return false }
-        load(parsed, orientation: .white, title: nil, atEnd: false)
+        load(parsed, orientation: .white, title: tagTitle ?? fallbackTitle, atEnd: false)
         return true
     }
 
     // MARK: Local engine
 
-    /// Runs Stockfish on the current position until it reaches `engineDepth` or the task is cancelled.
+    /// Runs Stockfish on the current position until it reaches the set depth or the task is cancelled.
     func runEngine() async {
         let pos = position
         let fen = pos.fen
@@ -147,8 +172,15 @@ final class AnalysisModel {
         guard pos.outcome == nil else { return }
         do {
             try await Task.sleep(for: .milliseconds(120))  // don't start a search for every key repeat
-            if engine == nil { engine = try StockfishEngine() }
-            try await engine?.search(fen: fen, multiPV: Self.engineLineCount, go: "depth \(Self.engineDepth)") { [weak self] lines in
+            if engine == nil { engine = try StockfishEngine(); engineThreads = 0 }
+            let settings = EngineSettings.current
+            let threads = settings.threads > 0 ? settings.threads : StockfishEngine.defaultThreads
+            if threads != engineThreads {
+                try await engine?.setOption("Threads", "\(threads)")
+                engineThreads = threads
+            }
+            let go = settings.depth > 0 ? "depth \(settings.depth)" : "infinite"
+            try await engine?.search(fen: fen, multiPV: max(1, min(5, settings.lines)), go: go) { [weak self] lines in
                 Task { @MainActor in
                     guard let self, self.engineFEN == fen else { return }
                     self.engineLines = lines
@@ -159,6 +191,13 @@ final class AnalysisModel {
             engineError = error.localizedDescription
             engine = nil
         }
+    }
+
+    /// Plays the engine's top move, if it has one for this position.
+    func playBestMove() {
+        guard engineFEN == position.fen, let uci = engineLines.first?.pv.first,
+              let move = position.move(uci: uci) else { return }
+        play(move)
     }
 
     // MARK: Opening explorer

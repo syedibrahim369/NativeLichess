@@ -25,6 +25,10 @@ struct EngineScore: Hashable {
 /// waiting, so cancelling a search (when the user moves on) sends `stop` instead of tearing
 /// down the pipe.
 actor StockfishEngine {
+    /// Threads to use unless the user picks a number: leave a couple of cores for the app.
+    static var defaultThreads: Int { max(1, min(4, ProcessInfo.processInfo.activeProcessorCount - 2)) }
+    static var maxThreads: Int { max(1, ProcessInfo.processInfo.activeProcessorCount) }
+
     struct Analysis {
         let score: EngineScore   // White's point of view
         let bestMove: String?
@@ -201,8 +205,7 @@ actor StockfishEngine {
         startReader()
         send("uci")
         try await waitFor("uciok")
-        let threads = max(1, min(4, ProcessInfo.processInfo.activeProcessorCount - 2))
-        send("setoption name Threads value \(threads)")
+        send("setoption name Threads value \(Self.defaultThreads)")
         send("setoption name Hash value 128")
         send("isready")
         try await waitFor("readyok")

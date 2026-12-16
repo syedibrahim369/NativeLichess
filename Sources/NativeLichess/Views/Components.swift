@@ -151,6 +151,55 @@ struct TitleBadge: View {
 }
 
 /// A player's name, rating and clock, shown above/below the board.
+/// Pieces one side is up compared with the other, and its lead in points.
+struct MaterialEdge: Hashable {
+    var pieces: [PieceKind] = []
+    var points = 0
+
+    private static let order: [PieceKind] = [.queen, .rook, .bishop, .knight, .pawn]
+    private static let value: [PieceKind: Int] = [.queen: 9, .rook: 5, .bishop: 3, .knight: 3, .pawn: 1]
+
+    /// The edge for `color` in `position`: the opponent's pieces it has taken on balance.
+    static func of(_ color: PieceColor, in position: Position) -> MaterialEdge {
+        var mine: [PieceKind: Int] = [:], theirs: [PieceKind: Int] = [:]
+        for case let piece? in position.board where piece.kind != .king {
+            if piece.color == color { mine[piece.kind, default: 0] += 1 } else { theirs[piece.kind, default: 0] += 1 }
+        }
+        var edge = MaterialEdge()
+        var total = 0
+        for kind in order {
+            let diff = (mine[kind] ?? 0) - (theirs[kind] ?? 0)
+            if diff > 0 { edge.pieces += Array(repeating: kind, count: diff) }
+            total += diff * (value[kind] ?? 0)
+        }
+        edge.points = max(0, total)
+        return edge
+    }
+}
+
+struct MaterialView: View {
+    let edge: MaterialEdge
+    let color: PieceColor
+
+    var body: some View {
+        HStack(spacing: 4) {
+            // Grey silhouettes read on light and dark bars alike.
+            HStack(spacing: -5) {
+                ForEach(Array(edge.pieces.enumerated()), id: \.offset) { _, kind in
+                    Text(PieceView.filled[kind]! + "\u{FE0E}")
+                        .font(.custom("Apple Symbols", size: 20))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if edge.points > 0 {
+                Text("+\(edge.points)").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(edge.points > 0 ? "Up \(edge.points) points" : "")
+    }
+}
+
 struct PlayerBar: View {
     let name: String
     var title: String? = nil
@@ -160,6 +209,9 @@ struct PlayerBar: View {
     var secondsLeft: ((Date) -> Double?)? = nil
     var clockActive = false
     var onTapName: (() -> Void)? = nil
+    /// The position to count material in; nil hides the material count.
+    var position: Position? = nil
+    @AppStorage(Prefs.materialDiff) private var showMaterial = true
 
     var body: some View {
         HStack(spacing: 8) {
@@ -184,6 +236,9 @@ struct PlayerBar: View {
                 Text(ratingDiff >= 0 ? "+\(ratingDiff)" : "\(ratingDiff)")
                     .foregroundStyle(ratingDiff >= 0 ? .green : .red)
                     .font(.callout.monospacedDigit())
+            }
+            if showMaterial, let position {
+                MaterialView(edge: .of(color, in: position), color: color)
             }
             Spacer(minLength: 8)
             if let secondsLeft {

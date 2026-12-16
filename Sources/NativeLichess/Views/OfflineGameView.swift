@@ -108,6 +108,7 @@ struct OfflineGameView: View {
         let isPlayer = color == model.playerColor
         return PlayerBar(name: isPlayer ? (account.account?.username ?? "You") : engineName,
                          color: color,
-                         clockActive: !model.isOver && model.livePosition.turn == color)
+                         clockActive: !model.isOver && model.livePosition.turn == color,
+                         position: model.position)
     }
 }

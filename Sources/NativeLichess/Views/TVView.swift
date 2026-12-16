@@ -71,6 +71,7 @@ struct TVView: View {
                       return max(0, Double(secs) - (running ? date.timeIntervalSince(model.clockStamp) : 0))
                   },
                   clockActive: model.position.turn == color && model.lastMove != nil,
-                  onTapName: p?.user?.name.map { name in { app.showPlayer(name) } })
+                  onTapName: p?.user?.name.map { name in { app.showPlayer(name) } },
+                  position: model.position)
     }
 }

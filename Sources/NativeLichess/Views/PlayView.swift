@@ -655,6 +655,7 @@ struct GameView: View {
                          color: color,
                          secondsLeft: model.hasClock ? { date in model.timeLeft(for: color, at: date) } : nil,
                          clockActive: model.clockRunning && model.livePosition.turn == color,
-                         onTapName: p?.name.map { name in { app.showPlayer(name) } })
+                         onTapName: p?.name.map { name in { app.showPlayer(name) } },
+                         position: model.position)
     }
 }

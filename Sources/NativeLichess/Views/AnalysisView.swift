@@ -15,6 +15,10 @@ struct AnalysisView: View {
     @AppStorage(Prefs.cloudEval) private var evalEnabled = true
     @AppStorage("analysisPanel") private var panelName = AnalysisPanel.engine.rawValue
     @AppStorage("explorerSource") private var sourceName = ExplorerSource.masters.rawValue
+    @AppStorage(Prefs.engineLines) private var engineLines = 3
+    @AppStorage(Prefs.engineDepth) private var engineDepth = 24
+    @AppStorage(Prefs.engineThreads) private var engineThreads = 0
+    @State private var dropTargeted = false
     @State private var showImport = false
     @State private var importText = ""
     @State private var importError = false
@@ -123,7 +127,7 @@ struct AnalysisView: View {
                 }
             }
         }
-        .task(id: showEval ? model.position.fen : "") {
+        .task(id: showEval ? "\(model.position.fen)|\(engineLines)|\(engineDepth)|\(engineThreads)" : "") {
             guard showEval else { return }
             if localEngine { await model.runEngine() } else { await model.fetchEval() }
         }
@@ -132,6 +136,20 @@ struct AnalysisView: View {
             await model.fetchExplorer(source: source, signedIn: account.isLoggedIn)
         }
         .onChange(of: engineLocked) { if engineLocked { model.cancelReview() } }
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let url = urls.first, let text = PGNFiles.read(url) else { return false }
+            return model.importText(text, title: url.deletingPathExtension().lastPathComponent)
+        } isTargeted: { dropTargeted = $0 }
+        .overlay {
+            if dropTargeted {
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(Color.accentColor, lineWidth: 3)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.accentColor.opacity(0.08)))
+                    .overlay(Label("Drop a PGN file to open it", systemImage: "doc.badge.plus").font(.title2.bold()))
+                    .padding(8)
+                    .allowsHitTesting(false)
+            }
+        }
         .sheet(isPresented: $showImport) { importSheet }
     }
 
@@ -205,11 +223,12 @@ struct AnalysisView: View {
             HStack(spacing: 6) {
                 Text("Stockfish 19").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 Spacer()
-                if model.position.outcome == nil && depth < AnalysisModel.engineDepth {
+                if model.position.outcome == nil && (engineDepth == 0 || depth < engineDepth) {
                     ProgressView().controlSize(.mini)
                 }
                 if depth > 0 {
-                    Text("depth \(depth)/\(AnalysisModel.engineDepth)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    Text(engineDepth > 0 ? "depth \(depth)/\(engineDepth)" : "depth \(depth)")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
             }
             if let e = model.engineError {

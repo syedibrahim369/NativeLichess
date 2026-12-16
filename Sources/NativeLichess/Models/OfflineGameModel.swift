@@ -40,16 +40,61 @@ final class OfflineGameModel {
     @ObservationIgnored private var engine: StockfishEngine?
     @ObservationIgnored private var engineTask: Task<Void, Never>?
 
-    init(start: Position = .start, playerColor: PieceColor, level: Int) {
-        self.line = GameLine(initial: start)
+    init(start: Position = .start, playerColor: PieceColor, level: Int, moves: [String] = [],
+         hintsUsed: Int = 0, takebacks: Int = 0) {
+        var line = GameLine(initial: start)
+        for uci in moves { if !line.play(uci: uci) { break } }
+        self.line = line
         self.playerColor = playerColor
         self.level = min(max(level, 1), Self.levels.count)
+        self.hintsUsed = hintsUsed
+        self.takebacks = takebacks
         do {
             engine = try StockfishEngine()
         } catch {
             self.error = error.localizedDescription
         }
-        if start.turn != playerColor && start.outcome == nil { engineMove() }
+        save()
+        if line.current.turn != playerColor && line.current.outcome == nil { engineMove() }
+    }
+
+    // MARK: Saving
+
+    /// What's needed to resume an unfinished game after the app quits.
+    private struct Saved: Codable {
+        let startFEN: String
+        let moves: [String]
+        let playerColor: String
+        let level: Int
+        let hintsUsed: Int
+        let takebacks: Int
+    }
+
+    private static let saveKey = "offlineGame"
+
+    /// The unfinished offline game from the last session, if there is one.
+    static func restore() -> OfflineGameModel? {
+        guard let data = UserDefaults.standard.data(forKey: saveKey),
+              let saved = try? JSONDecoder().decode(Saved.self, from: data),
+              let start = try? Position(fen: saved.startFEN),
+              let color = PieceColor(name: saved.playerColor),
+              StockfishEngine.isAvailable else { return nil }
+        return OfflineGameModel(start: start, playerColor: color, level: saved.level, moves: saved.moves,
+                                hintsUsed: saved.hintsUsed, takebacks: saved.takebacks)
+    }
+
+    static func clearSaved() {
+        UserDefaults.standard.removeObject(forKey: saveKey)
+    }
+
+    private func save() {
+        guard !isOver else { Self.clearSaved(); return }
+        let saved = Saved(startFEN: line.initial.fen, moves: line.moves.map(\.uci),
+                          playerColor: playerColor.name, level: level,
+                          hintsUsed: hintsUsed, takebacks: takebacks)
+        if let data = try? JSONEncoder().encode(saved) {
+            UserDefaults.standard.set(data, forKey: Self.saveKey)
+        }
     }
 
     var livePosition: Position { line.current }
@@ -75,6 +120,7 @@ final class OfflineGameModel {
         Sounds.play(for: move, in: livePosition)
         line.play(move)
         hint = nil
+        save()
         if livePosition.outcome != nil { Sounds.gameEnd(); return }
         engineMove()
     }
@@ -99,6 +145,7 @@ final class OfflineGameModel {
                 }
                 Sounds.play(for: move, in: self.livePosition)
                 self.line.play(move)
+                self.save()
                 if self.livePosition.outcome != nil { Sounds.gameEnd() }
                 self.thinking = false
                 if let pm = self.premove {
@@ -127,6 +174,7 @@ final class OfflineGameModel {
                 guard self.livePosition.fen == fen, let uci = best else { return }
                 self.hint = self.livePosition.move(uci: uci)
                 self.hintsUsed += 1
+                self.save()
             } catch {
                 self.error = error.localizedDescription
             }
@@ -145,6 +193,7 @@ final class OfflineGameModel {
         hint = nil
         premove = nil
         takebacks += 1
+        save()
         if livePosition.turn != playerColor && livePosition.outcome == nil { engineMove() }
     }
 
@@ -154,6 +203,7 @@ final class OfflineGameModel {
         thinking = false
         resigned = true
         premove = nil
+        save()
         Sounds.gameEnd()
     }
 

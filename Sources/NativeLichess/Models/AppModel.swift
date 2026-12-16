@@ -38,7 +38,7 @@ final class AppModel {
     var selection: SidebarItem? = .puzzles
     var activeGameId: String?
     /// A game against the bundled Stockfish, played without Lichess.
-    var offlineGame: OfflineGameModel?
+    var offlineGame: OfflineGameModel? = OfflineGameModel.restore()
 
     /// Real-time or correspondence games against humans that are still running.
     /// While any exist, engine help (cloud eval, review) is switched off.
@@ -76,6 +76,7 @@ final class AppModel {
     func closeOfflineGame() {
         offlineGame?.stop()
         offlineGame = nil
+        OfflineGameModel.clearSaved()
     }
 
     func analyze(_ line: GameLine, orientation: PieceColor = .white, title: String? = nil, atEnd: Bool = true) {
@@ -248,6 +249,10 @@ enum Prefs {
     static let confirmMoves = "confirmMoves"
     static let premoves = "premovesEnabled"
     static let notifications = "notificationsEnabled"
+    static let materialDiff = "showMaterialDiff"
+    static let engineLines = "engineLines"
+    static let engineDepth = "engineDepth"      // 0 = no limit
+    static let engineThreads = "engineThreads"  // 0 = automatic
 
     static func bool(_ key: String, default value: Bool) -> Bool {
         UserDefaults.standard.object(forKey: key) as? Bool ?? value

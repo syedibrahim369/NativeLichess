@@ -8,16 +8,47 @@ struct NativeLichessApp: App {
     @State private var account = AccountStore()
 
     var body: some Scene {
-        WindowGroup("NativeLichess", id: "main") {
+        Window("NativeLichess", id: "main") {
             ContentView()
                 .environment(app)
                 .environment(account)
                 .frame(minWidth: 960, minHeight: 640)
+                .onAppear { appDelegate.app = app }
         }
         .defaultSize(width: 1240, height: 840)
         .commands {
             SidebarCommands()
-            CommandGroup(replacing: .newItem) {}
+            CommandGroup(replacing: .newItem) {
+                Button("New Analysis Board") {
+                    app.analysis.reset()
+                    app.selection = .analysis
+                }
+                .keyboardShortcut("n")
+                Button("Open PGN…") { PGNFiles.choose(for: app) }
+                    .keyboardShortcut("o")
+            }
+            CommandGroup(replacing: .saveItem) {
+                Button("Save PGN…") { PGNFiles.save(app.analysis) }
+                    .keyboardShortcut("s")
+                    .disabled(app.analysis.line.count == 0)
+            }
+            CommandGroup(after: .pasteboard) {
+                Divider()
+                Button("Copy PGN") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(PGNFiles.pgn(for: app.analysis), forType: .string)
+                }
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+                Button("Paste FEN or PGN") {
+                    if let text = NSPasteboard.general.string(forType: .string), app.analysis.importText(text) {
+                        app.selection = .analysis
+                    } else {
+                        NSSound.beep()
+                    }
+                }
+                .keyboardShortcut("v", modifiers: [.command, .shift])
+            }
+            AnalysisCommands(app: app)
             CommandMenu("Go") {
                 ForEach(Array(SidebarItem.allCases.enumerated()), id: \.element) { i, item in
                     Button(item.title) { app.selection = item }
@@ -45,6 +76,24 @@ struct NativeLichessApp: App {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// Set once the window appears; files opened before then wait in `pending`.
+    @MainActor var app: AppModel? {
+        didSet { openPending() }
+    }
+    @MainActor private var pending: [URL] = []
+
+    /// PGN files opened from Finder or dropped on the Dock icon.
+    @MainActor func application(_ application: NSApplication, open urls: [URL]) {
+        pending += urls.filter(\.isFileURL)
+        openPending()
+    }
+
+    @MainActor private func openPending() {
+        guard let app, let url = pending.last else { return }
+        pending.removeAll()
+        PGNFiles.open(url, in: app)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Makes `swift run` behave like a regular app (Dock icon, focus).
         NSApp.setActivationPolicy(.regular)
@@ -146,6 +195,10 @@ struct SettingsView: View {
     @AppStorage(Prefs.confirmMoves) private var confirmMoves = false
     @AppStorage(Prefs.premoves) private var premoves = true
     @AppStorage(Prefs.notifications) private var notifications = true
+    @AppStorage(Prefs.materialDiff) private var materialDiff = true
+    @AppStorage(Prefs.engineLines) private var engineLines = 3
+    @AppStorage(Prefs.engineDepth) private var engineDepth = 24
+    @AppStorage(Prefs.engineThreads) private var engineThreads = 0
     @State private var tokenText = ""
 
     var body: some View {
@@ -165,6 +218,7 @@ struct SettingsView: View {
                     }
                 }
                 Toggle("Show board coordinates", isOn: $showCoordinates)
+                Toggle("Show captured pieces and material", isOn: $materialDiff)
                 Toggle("Play move sounds", isOn: $soundEnabled)
                 BoardView(position: .start)
                     .frame(width: 200, height: 200)
@@ -192,6 +246,32 @@ struct SettingsView: View {
             }
             .formStyle(.grouped)
             .tabItem { Label("Gameplay", systemImage: "gamecontroller") }
+
+            Form {
+                Section {
+                    Picker("Lines to show", selection: $engineLines) {
+                        ForEach(1...5, id: \.self) { Text("\($0)").tag($0) }
+                    }
+                    Picker("Search depth", selection: $engineDepth) {
+                        Text("18 (fast)").tag(18)
+                        Text("24").tag(24)
+                        Text("30").tag(30)
+                        Text("No limit").tag(0)
+                    }
+                    Picker("CPU threads", selection: $engineThreads) {
+                        Text("Automatic (\(StockfishEngine.defaultThreads))").tag(0)
+                        ForEach(1...StockfishEngine.maxThreads, id: \.self) { Text("\($0)").tag($0) }
+                    }
+                } header: {
+                    Text("Analysis board")
+                } footer: {
+                    Text("Stockfish runs on your Mac. More lines, depth and threads give better analysis but use more battery. With no limit, Stockfish keeps searching until you move on.")
+                        .foregroundStyle(.secondary)
+                }
+                LabeledContent("Engine", value: StockfishEngine.isAvailable ? "Stockfish 19 (bundled)" : "Not found")
+            }
+            .formStyle(.grouped)
+            .tabItem { Label("Engine", systemImage: "cpu") }
 
             Form {
                 if let me = account.account {
@@ -226,7 +306,7 @@ struct SettingsView: View {
             AboutPane()
                 .tabItem { Label("About", systemImage: "info.circle") }
         }
-        .frame(width: 500, height: 480)
+        .frame(width: 520, height: 500)
     }
 }
 
@@ -244,12 +324,54 @@ struct AboutPane: View {
                 LabeledContent("Engine", value: StockfishEngine.isAvailable ? "Stockfish (bundled)" : "Not found")
                 Link("Stockfish source code", destination: URL(string: "https://github.com/official-stockfish/Stockfish")!)
             } header: {
-                Text("Game review engine")
+                Text("Chess engine")
             } footer: {
-                Text("Game review uses Stockfish, which is free software licensed under the GNU GPL v3. It runs on your Mac and is never used during your live games.")
+                Text("Analysis, game review and offline games use Stockfish, which is free software licensed under the GNU GPL v3. It runs on your Mac and is turned off while you have a live game in progress.")
                     .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+struct AnalysisCommands: Commands {
+    let app: AppModel
+    @AppStorage(Prefs.cloudEval) private var engineOn = true
+    @AppStorage("analysisPanel") private var panelName = AnalysisPanel.engine.rawValue
+
+    var body: some Commands {
+        CommandMenu("Analysis") {
+            let locked = app.liveGameInProgress
+            Toggle("Engine", isOn: $engineOn)
+                .keyboardShortcut("e")
+                .disabled(locked)
+            Button("Play Best Move") { app.analysis.playBestMove() }
+                .keyboardShortcut(.return, modifiers: .command)
+                .disabled(locked || !engineOn || app.selection != .analysis)
+            Divider()
+            Button("Show Engine Lines") {
+                panelName = AnalysisPanel.engine.rawValue
+                app.selection = .analysis
+            }
+            .keyboardShortcut("1", modifiers: [.command, .option])
+            Button("Show Opening Explorer") {
+                panelName = AnalysisPanel.explorer.rawValue
+                app.selection = .analysis
+            }
+            .keyboardShortcut("2", modifiers: [.command, .option])
+            Divider()
+            Button(app.analysis.review != nil ? "Close Review" : "Review Game") {
+                if app.analysis.review != nil { app.analysis.cancelReview() } else { app.analysis.startReview() }
+                app.selection = .analysis
+            }
+            .keyboardShortcut("r", modifiers: [.command, .shift])
+            .disabled(app.analysis.review == nil && (app.analysis.line.count == 0 || locked || !StockfishEngine.isAvailable))
+            Button("Flip Board") { app.analysis.orientation = app.analysis.orientation.opposite }
+            Divider()
+            Button("Play from Here vs Stockfish") {
+                app.playOffline(from: app.analysis.position, color: app.analysis.position.turn, level: app.lobby.aiLevel)
+            }
+            .disabled(app.analysis.position.outcome != nil || !StockfishEngine.isAvailable)
+        }
     }
 }

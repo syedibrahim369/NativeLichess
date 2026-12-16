@@ -6,7 +6,8 @@ A fully native macOS client for [Lichess](https://lichess.org), written in Swift
 
 - **Play**:
   - Play Stockfish (levels 1–8), challenge a friend by username, challenge Lichess bots, or find a human opponent through quick pairing.
-  - Play Stockfish offline on your Mac, with no account or internet: untimed, with hints and takebacks. You can also start from any position on the analysis board.
+  - Play Stockfish offline on your Mac, with no account or internet: untimed, with hints and takebacks. You can also start from any position on the analysis board. An unfinished offline game resumes the next time you open the app.
+  - Player bars show captured pieces and who is up material.
   - Incoming challenges show up in the app with a notification. Accept or decline them there.
   - In games: live clocks, premoves, an optional move confirmation, draw, takeback, resign, abort and chat. You can resume ongoing games.
 - **Game review**: after a game, Stockfish runs on your Mac and checks every move.
@@ -19,6 +20,7 @@ A fully native macOS client for [Lichess](https://lichess.org), written in Swift
   - Three mistakes end the run, and your personal bests are kept.
 - **Lichess TV**: live streams of the top game on each channel.
 - **Analysis board**: Stockfish 19 runs live on your Mac, showing three lines to depth 24 with an eval bar and best-move arrows. FEN and PGN import and export too. Without Stockfish it falls back to Lichess cloud evaluation.
+- **PGN files**: open games with File > Open (⌘O), by double-clicking a .pgn file, or by dropping one on the analysis board. Save with ⌘S, and copy or paste a FEN or PGN with ⇧⌘C and ⇧⌘V.
 - **Opening explorer**: the moves played from any position in master games or on Lichess (signed in), with the opening name, win/draw/loss bars, and top games you can open.
 - **Players**:
   - Search with autocomplete. Profiles show ratings, a rating-history graph and a win/draw/loss breakdown.
@@ -27,7 +29,7 @@ A fully native macOS client for [Lichess](https://lichess.org), written in Swift
   - Drag-and-drop or click-to-move, with animated moves.
   - Right-click to draw arrows and circles. Hold Shift, Option or both for other colors.
   - Choose whether to show legal moves and whether to always promote to a queen.
-  - Themes, coordinates and sounds are in Settings (⌘,).
+  - Ten board themes, coordinates, sounds, and engine lines, depth and CPU threads are in Settings (⌘,). The Analysis menu has shortcuts for the engine (⌘E), the best move (⌘↩) and the explorer (⌥⌘2).
 - Sign in with Lichess through OAuth (PKCE), or paste a personal API token in Settings. The token is stored in the Keychain.
 
 ## Build & run

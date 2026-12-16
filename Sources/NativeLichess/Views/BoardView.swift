@@ -3,7 +3,7 @@ import ChessCore
 import SwiftUI
 
 enum BoardTheme: String, CaseIterable, Identifiable {
-    case brown, blue, green, gray, purple
+    case brown, wood, blue, ice, green, olive, gray, purple, coral, night
 
     var id: String { rawValue }
     var name: String { rawValue.capitalized }
@@ -11,20 +11,30 @@ enum BoardTheme: String, CaseIterable, Identifiable {
     var light: Color {
         switch self {
         case .brown: return Color(hex: 0xF0D9B5)
+        case .wood: return Color(hex: 0xE9C99A)
         case .blue: return Color(hex: 0xDEE3E6)
+        case .ice: return Color(hex: 0xE4EEF5)
         case .green: return Color(hex: 0xFFFFDD)
+        case .olive: return Color(hex: 0xE3E2C9)
         case .gray: return Color(hex: 0xDCDCDC)
         case .purple: return Color(hex: 0xE6E0F0)
+        case .coral: return Color(hex: 0xF3E6DA)
+        case .night: return Color(hex: 0x9AA5B4)
         }
     }
 
     var dark: Color {
         switch self {
         case .brown: return Color(hex: 0xB58863)
+        case .wood: return Color(hex: 0xA5703F)
         case .blue: return Color(hex: 0x8CA2AD)
+        case .ice: return Color(hex: 0x8FB2CC)
         case .green: return Color(hex: 0x86A666)
+        case .olive: return Color(hex: 0x8B9160)
         case .gray: return Color(hex: 0x8F8F8F)
         case .purple: return Color(hex: 0x9F90B0)
+        case .coral: return Color(hex: 0xD28A6F)
+        case .night: return Color(hex: 0x4F5B6C)
         }
     }
 }
@@ -44,7 +54,7 @@ struct PieceView: View {
     let piece: Piece
     let size: CGFloat
 
-    private static let filled: [PieceKind: String] = [
+    static let filled: [PieceKind: String] = [
         .king: "\u{265A}", .queen: "\u{265B}", .rook: "\u{265C}",
         .bishop: "\u{265D}", .knight: "\u{265E}", .pawn: "\u{265F}",
     ]
