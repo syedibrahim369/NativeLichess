@@ -61,6 +61,8 @@ Game review, live analysis and offline play need Stockfish. Install it with `bre
 
 To work on it in Xcode, open `Package.swift`, choose the `NativeLichess` scheme and run.
 
+The app icon is drawn in code by `scripts/draw-icon.swift`. After changing it, run `./scripts/make-icon.sh` to rebuild `Resources/AppIcon.icns`.
+
 To make a disk image for sharing, run `./scripts/make-dmg.sh`, which writes `build/NativeLichess-<version>.dmg`. GitHub Actions builds the DMG and runs the move-generator tests on every push (`.github/workflows/build.yml`).
 
 The app isn't notarized by Apple, since that needs a paid Apple Developer account. The first time someone opens a downloaded copy, macOS blocks it: they can right-click the app and choose **Open**, or allow it under System Settings > Privacy & Security.
